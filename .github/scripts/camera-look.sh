@@ -14,9 +14,9 @@ tapText() {
   [ -z "$X1" ] && grep -o 'text="[^"]*"' ui.xml | head -40 | tr '\n' ' '
   [ -n "$X1" ] && adb shell input tap $(( (X1+X2)/2 )) $(( (Y1+Y2)/2 ))
 }
-tapText "Got it"; sleep 2
+adb shell input tap 857 656; sleep 2
 adb exec-out screencap -p > cam0.png
-tapText LOOK; sleep 2
+adb shell input tap 930 85; sleep 2
 adb exec-out screencap -p > cam1.png
 tapText LOG; sleep 4
 adb exec-out screencap -p > cam2.png
