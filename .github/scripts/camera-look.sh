@@ -7,12 +7,14 @@ adb logcat -c
 adb shell am start -n com.davacada.camera/.CameraActivity
 sleep 10
 tapText() {
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb pull /sdcard/ui.xml ui.xml >/dev/null
+  adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml ui.xml >/dev/null; grep -c "$1" ui.xml
   B=$(grep -o "text=\"$1\"[^>]*bounds=\"[^\"]*\"" ui.xml | grep -o 'bounds="[^"]*"' | tail -1)
   read X1 Y1 X2 Y2 <<< $(echo $B | grep -o '[0-9]\+' | tr '\n' ' ')
   echo "tap $1 at $B"
+  [ -z "$X1" ] && grep -o 'text="[^"]*"' ui.xml | head -40 | tr '\n' ' '
   [ -n "$X1" ] && adb shell input tap $(( (X1+X2)/2 )) $(( (Y1+Y2)/2 ))
 }
+tapText "Got it"; sleep 2
 adb exec-out screencap -p > cam0.png
 tapText LOOK; sleep 2
 adb exec-out screencap -p > cam1.png

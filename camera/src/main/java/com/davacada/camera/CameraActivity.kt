@@ -523,7 +523,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
             fpsCell.set(if (s.slowMo) "${s.fps}→${s.slowPlay}" else s.fps.toString() + if (engine.currentPlan()?.highSpeed == true) " S" else "")
             val angle = s.shutterAngle
             val den = if (angle != null) (s.fps * 360f / angle).roundToInt() else 0
-            shutterCell.set(if (angle != null && !highSpeedNow) "$angle° · 1/$den" else "A " + expText(meterExp), c?.manualSensor != false && !highSpeedNow)
+            shutterCell.set(if (angle != null && !highSpeedNow) (if (portraitUi) "$angle°" else "$angle° · 1/$den") else "A " + expText(meterExp), c?.manualSensor != false && !highSpeedNow)
         } else {
             resCell.set(if (s.raw && c?.raw == true) "RAW+JPG" else "JPG")
             fpsCell.visibility = View.GONE
