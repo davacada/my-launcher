@@ -22,16 +22,19 @@ object LogProfile {
     const val STD = 0; const val FLAT = 1; const val LOG = 2
     val NAMES = listOf("STD", "FLAT", "LOG")
 
-    // "PRO Log": y = C + A·log10(x + B), fitted so black → 0.092, 18% grey → 0.40, white (sensor clip) → 0.92
-    private const val Y0 = 0.092; private const val YG = 0.40; private const val Y1 = 0.92
+    // "PRO Log": y = C + A·log10(x + B). Phones expose a grey card at about 0.09 of the sensor's range (a stop under
+    // the textbook 0.18, to keep highlights), so the fit is: black → 0.10, grey (0.09) → 0.45, sensor clip → 0.95.
+    // That reads lighter and flatter than the phone's own picture everywhere below the highlights.
+    private const val Y0 = 0.10; private const val YG = 0.45; private const val Y1 = 0.95
+    private const val GREY = 0.09
     private val B: Double; private val A: Double; private val C: Double
     init {
-        // solve for B by bisection: (YG - Y0) / (Y1 - Y0) = log((0.18+B)/B) / log((1+B)/B)
+        // solve for B by bisection: (YG - Y0) / (Y1 - Y0) = log((GREY+B)/B) / log((1+B)/B)
         val want = (YG - Y0) / (Y1 - Y0)
         var lo = 1e-5; var hi = 1.0
         repeat(80) {
             val m = (lo + hi) / 2
-            val r = log10((0.18 + m) / m) / log10((1 + m) / m)
+            val r = log10((GREY + m) / m) / log10((1 + m) / m)
             if (r > want) lo = m else hi = m   // smaller B → steeper shadows → bigger ratio
         }
         B = (lo + hi) / 2
@@ -42,13 +45,17 @@ object LogProfile {
     fun encode(x: Double): Double = (C + A * log10(x.coerceAtLeast(0.0) + B)).coerceIn(0.0, 1.0)
     fun decode(y: Double): Double = (10.0.pow((y - C) / A) - B).coerceAtLeast(0.0)
 
-    /** Rec.709 with a soft shoulder, for the LUT and for FLAT. */
+    /** Linear (grey at [GREY]) to Rec.709: grey lifted to 0.18, a soft shoulder for what's above white. */
     private fun rec709(x: Double): Double {
-        val v = if (x < 0.75) x else 0.75 + 0.25 * tanh((x - 0.75) / 0.25)
+        val s = x * 0.18 / GREY
+        val v = if (s < 0.7) s else 0.7 + 0.3 * tanh((s - 0.7) / 0.3)
         return if (v < 0.018) 4.5 * v else 1.099 * v.pow(0.45) - 0.099
     }
 
-    private fun flat(x: Double): Double = 0.5 * rec709(x) + 0.5 * encode(x)
+    private fun srgb(x: Double): Double = if (x < 0.0031308) 12.92 * x else 1.055 * x.pow(1 / 2.4) - 0.055
+
+    /** Halfway between a plain (sRGB) curve and the log one: lifted shadows, gentle contrast. */
+    private fun flat(x: Double): Double = 0.5 * srgb(x) + 0.5 * encode(x)
 
     /** The camera's tone curve for a profile, [points] points from 0 to 1 (more of them in the shadows). */
     private fun curve(profile: Int, points: Int): FloatArray {
@@ -102,9 +109,10 @@ object LogProfile {
     fun saveLut(ctx: Context): Uri? {
         val name = "PRO Log to Rec709.cube"
         val prefs = ctx.getSharedPreferences("camera", Context.MODE_PRIVATE)
+        // already saved: write it again (the curve may have changed since)
         prefs.getString("lutUri", null)?.let { s ->
             val u = Uri.parse(s)
-            try { ctx.contentResolver.openFileDescriptor(u, "r")?.use { return u } } catch (e: Exception) {}
+            try { ctx.contentResolver.openOutputStream(u, "wt")?.use { it.write(cube().toByteArray()); return u } } catch (e: Exception) {}
         }
         val v = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)

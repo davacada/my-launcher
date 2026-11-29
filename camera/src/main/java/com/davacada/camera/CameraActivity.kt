@@ -1202,6 +1202,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         s.stab = prefs.getBoolean("stab", true)
         s.raw = prefs.getBoolean("raw", false)
         s.profile = prefs.getInt("profile", LogProfile.STD).coerceIn(0, 2)
+        if (s.profile == LogProfile.LOG) Thread { try { LogProfile.saveLut(this) } catch (e: Exception) {} }.start()
         val resLabel = prefs.getString("res", "4K")
         s.res = Caps.CANDIDATES.firstOrNull { it.first == resLabel }?.let { Res(it.first, it.second) }
         engine.overlays.zebras = prefs.getBoolean("zebras", false)
