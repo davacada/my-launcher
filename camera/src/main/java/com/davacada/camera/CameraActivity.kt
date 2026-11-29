@@ -66,6 +66,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
     private lateinit var shutterCell: Cell
     private lateinit var isoCell: Cell
     private lateinit var wbCell: Cell
+    private lateinit var profileCell: Cell
     private lateinit var timecode: TextView
     private lateinit var recDot: View
     private lateinit var remainingCell: Cell
@@ -296,6 +297,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         shutterCell = Cell("SHUTTER") { showShutterPanel() }
         isoCell = Cell("ISO") { showIsoPanel() }
         wbCell = Cell("WB") { showWbPanel() }
+        profileCell = Cell("LOOK") { showProfilePanel() }
         // Upright: settings fill the first row; timecode, remaining and remote go on a second row.
         val topWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = glass() }
         val top2 = LinearLayout(this).apply {
@@ -303,7 +305,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         }
         if (portrait) { top.background = null; topWrap.addView(top, LinearLayout.LayoutParams(-1, dp(52))); topWrap.addView(top2, LinearLayout.LayoutParams(-1, dp(40))) }
         val row2 = if (portrait) top2 else top
-        listOf(resCell, fpsCell, shutterCell, isoCell, wbCell).forEach {
+        listOf(resCell, fpsCell, shutterCell, isoCell, wbCell, profileCell).forEach {
             if (portrait) { it.setPadding(dp(4), 0, dp(4), 0); top.addView(it, LinearLayout.LayoutParams(0, dp(44), 1f)) }
             else top.addView(it, LinearLayout.LayoutParams(-2, dp(44)))
         }
@@ -529,6 +531,8 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         }
         isoCell.set(s.iso?.toString() ?: ("A " + (if (meterIso > 0) meterIso.toString() else "")), c?.manualSensor != false && !highSpeedNow)
         wbCell.set(if (s.wb == 0) "AUTO" else "${s.wb}K", !highSpeedNow)
+        profileCell.visibility = if (s.video) View.VISIBLE else View.GONE
+        profileCell.set(LogProfile.NAMES[s.profile], c?.profilesOk != false && !highSpeedNow)
         renderRemaining()
         renderFocus()
         val on = 0xE6FFFFFF.toInt()
@@ -580,7 +584,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         val free = try { StatFs(Environment.getExternalStorageDirectory().path).availableBytes } catch (e: Exception) { 0L }
         if (s.video) {
             val r = s.res ?: return
-            val bytesPerSec = Encoders.bitrate(r.size, s.fps) / 8L + 40_000L
+            val bytesPerSec = Encoders.bitrate(r.size, s.fps, s.profile) / 8L + 40_000L
             val secs = free / bytesPerSec
             remainingCell.set(if (secs >= 3600) "${secs / 3600} h ${(secs % 3600) / 60}" else "${secs / 60} min")
         } else {
@@ -987,6 +991,25 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
             if (c.raw) "RAW saves an uncompressed DNG next to the JPG, for editing in Lightroom and similar apps." else "This lens doesn't give apps RAW files.", columns = 2)
     }
 
+    /** Picture profile for video: the phone's look, flat, or log (with a LUT to bring it back). */
+    private fun showProfilePanel() {
+        if (busy()) return
+        val c = engine.caps ?: return
+        val s = engine.settings
+        if (!c.profilesOk) { showPanel(profileCell, "LOOK", emptyList(), "This lens doesn't let apps change its picture processing, so it records with the phone's own look."); return }
+        val opts = LogProfile.NAMES.mapIndexed { i, n -> Opt(n, s.profile == i) {
+            s.profile = i; engine.reconfigure(); saveSettings()
+            if (i == LogProfile.LOG) Thread { try { LogProfile.saveLut(this) } catch (e: Exception) {} }.start()
+        } }
+        showPanel(profileCell, "LOOK", opts,
+            "STD: the phone's own look, ready to post.\n" +
+            "FLAT: softer contrast and less sharpening, a little room to grade.\n" +
+            "LOG: flat log picture for grading: shadows lifted, highlights kept, no sharpening, light noise reduction, 1.5× bitrate. " +
+            "Expose so faces look normal — not brighter. The LUT \"PRO Log to Rec709.cube\" is saved in Movies/ProCamera: put it on the clip in Resolve or Roll first, then grade." +
+            (if (!c.curveOk) "\nThis lens only allows a gamma change, so LOG here is milder." else "") +
+            "\nNot available in slow motion (120 fps and up).", columns = 3)
+    }
+
     private fun showFpsPanel() {
         if (remote.connected) { remoteFpsPanel(); return }
         if (busy()) return
@@ -1178,6 +1201,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         s.focus = prefs.getFloat("focus", 1f)
         s.stab = prefs.getBoolean("stab", true)
         s.raw = prefs.getBoolean("raw", false)
+        s.profile = prefs.getInt("profile", LogProfile.STD).coerceIn(0, 2)
         val resLabel = prefs.getString("res", "4K")
         s.res = Caps.CANDIDATES.firstOrNull { it.first == resLabel }?.let { Res(it.first, it.second) }
         engine.overlays.zebras = prefs.getBoolean("zebras", false)
@@ -1191,7 +1215,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
             .putBoolean("video", s.video).putInt("fps", s.fps)
             .putInt("angle", s.shutterAngle ?: -1).putInt("iso", s.iso ?: -1)
             .putInt("flash", s.flash).putLong("photoShutter", s.photoShutterNs ?: -1L).putInt("wb", s.wb).putBoolean("slowMo", s.slowMo).putInt("slowPlay", s.slowPlay)
-            .putBoolean("af", s.af).putFloat("focus", s.focus).putBoolean("stab", s.stab).putBoolean("raw", s.raw)
+            .putBoolean("af", s.af).putFloat("focus", s.focus).putBoolean("stab", s.stab).putBoolean("raw", s.raw).putInt("profile", s.profile)
             .putString("res", s.res?.label ?: "4K")
             .putBoolean("zebras", engine.overlays.zebras).putBoolean("peaking", engine.overlays.peaking)
             .putBoolean("falseColor", engine.overlays.falseColor).putBoolean("grid", overlay.grid)

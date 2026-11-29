@@ -56,6 +56,19 @@ class Caps(val chars: CameraCharacteristics) {
     val manualPost = REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING in capabilities
     val raw = REQUEST_AVAILABLE_CAPABILITIES_RAW in capabilities
     val highSpeed = REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO in capabilities
+    // picture profiles (log / flat): what the phone lets an app change about its processing
+    private val toneModes = chars.get(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES) ?: IntArray(0)
+    val curveOk = CameraCharacteristics.TONEMAP_MODE_CONTRAST_CURVE in toneModes
+    val gammaOk = CameraCharacteristics.TONEMAP_MODE_GAMMA_VALUE in toneModes
+    val curvePoints: Int = chars.get(CameraCharacteristics.TONEMAP_MAX_CURVE_POINTS) ?: 32
+    private val edgeModes = chars.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES) ?: IntArray(0)
+    val edgeOff = CameraCharacteristics.EDGE_MODE_OFF in edgeModes
+    val edgeFast = CameraCharacteristics.EDGE_MODE_FAST in edgeModes
+    private val nrModes = chars.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES) ?: IntArray(0)
+    val nrMinimal = CameraCharacteristics.NOISE_REDUCTION_MODE_MINIMAL in nrModes
+    val nrFast = CameraCharacteristics.NOISE_REDUCTION_MODE_FAST in nrModes
+    /** Log / flat need the phone to accept a tone curve (or at least a gamma). */
+    val profilesOk get() = curveOk || gammaOk
     val isoRange: Range<Int> = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) ?: Range(100, 3200)
     val expRange: Range<Long> = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) ?: Range(100_000L, 100_000_000L)
     val minFocus: Float = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
@@ -135,6 +148,7 @@ class Caps(val chars: CameraCharacteristics) {
         sb.append("Manual ISO & shutter: ").append(if (manualSensor) "yes" else "no").append('\n')
         sb.append("Manual white balance: ").append(if (manualPost) "yes" else "presets only").append('\n')
         sb.append("RAW photos: ").append(if (raw) "yes" else "no").append('\n')
+        sb.append("Log / flat profiles: ").append(when { curveOk -> "yes (tone curve, $curvePoints points)"; gammaOk -> "partly (gamma only)"; else -> "no" }).append('\n')
         sb.append("ISO ").append(isoRange.lower).append("–").append(isoRange.upper)
             .append("  ·  OIS ").append(if (ois) "yes" else "no")
             .append("  ·  EIS ").append(if (eis) "yes" else "no")
@@ -256,6 +270,8 @@ object Encoders {
             false
         }
     }
+
+    fun bitrate(size: Size, fps: Int, profile: Int): Int = (bitrate(size, fps) * LogProfile.bitrateFactor(profile)).toInt().coerceAtMost(240_000_000)
 
     fun bitrate(size: Size, fps: Int): Int {
         val px = size.width.toLong() * size.height

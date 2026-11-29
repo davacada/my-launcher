@@ -58,6 +58,7 @@ class Settings {
     var focus = 1f        // 0 = closest, 1 = infinity (manual focus)
     var stab = true
     var raw = false
+    var profile = LogProfile.STD   // video picture profile: STD, FLAT or LOG
 }
 
 interface EngineListener {
@@ -429,6 +430,8 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
                 if (s.stab || !s.video) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
         }
 
+        if (s.video && !highSpeed) LogProfile.apply(b, c, s.profile)
+
         val crop = lens?.ratio ?: 1f
         if (Build.VERSION.SDK_INT >= 30 && abs(crop - 1f) > 0.01f) {
             b.set(CaptureRequest.CONTROL_ZOOM_RATIO, crop)
@@ -623,7 +626,7 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
         r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
         r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
         r.output()
-        r.setVideoEncodingBitRate(Encoders.bitrate(size, fps))
+        r.setVideoEncodingBitRate(Encoders.bitrate(size, fps, settings.profile))
         r.setVideoFrameRate(fps)
         r.setVideoSize(size.width, size.height)
         r.setVideoEncoder(if (mime == MediaFormat.MIMETYPE_VIDEO_HEVC) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
