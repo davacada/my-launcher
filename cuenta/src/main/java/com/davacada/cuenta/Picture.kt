@@ -223,7 +223,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
                 }
                 '÷' -> when (i) {
                     1 -> Triple(Words.count(a, thing), K.A, { x, yy, ww -> items(a, x, yy, ww) })
-                    2 -> Triple(Words.plates(b), K.PLATE, { x, yy, ww -> items(b, x, yy, ww, e = "🍽️") })
+                    2 -> Triple(Words.plates(b), 0xFFD4C4FF.toInt(), { x, yy, ww -> plateDots(b, x, yy, ww) })
                     else -> Triple(Words.each + ": " + Words.count(r, thing), K.RES, { x, yy, ww -> items(r, x, yy, ww) })
                 }
                 else -> when (i) {
@@ -387,6 +387,22 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
             for (i in 0 until per) drawThing(x + inset + (i % 5) * s * 1.1f, y + inset + 22 * d + (i / 5) * s * 1.12f, s)
         }
         return y + h
+    }
+
+    /** [n] little plates — white circles with a rim, easier to see than the plate emoji. */
+    private fun plateDots(n: Int, x: Float, y: Float, w: Float): Float {
+        if (n > 20) return placeValue(n, x, y, w, 1f)
+        val s = min(52 * d, w / 5.6f); val gap = s * 0.12f
+        for (i in 0 until n) {
+            val cx = x + (i % 5) * (s + gap) + s / 2; val cy = y + (i / 5) * (s + gap) + s / 2
+            cv?.let { c ->
+                p.color = Color.WHITE; c.drawCircle(cx, cy, s * 0.46f, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = 2 * d; p.color = 0xFF9C88E0.toInt(); c.drawCircle(cx, cy, s * 0.46f, p); c.drawCircle(cx, cy, s * 0.3f, p)
+                p.style = Paint.Style.FILL
+            }
+        }
+        val rows = (n + 4) / 5
+        return y + rows * (s + gap)
     }
 
     /** ÷ as plates; [dealt] things are handed out one at a time, round the plates in turn. */

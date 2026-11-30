@@ -159,10 +159,11 @@ class CuentaActivity : Activity() {
         val lang = pill(if (Words.slovene) "SL" else "EN", 0xFFFFE6A8.toInt()) {
             Words.slovene = !Words.slovene; setVoice(); build()
         }.apply { contentDescription = Words.s("Jezik: slovenščina", "Language: English") }
-        val mode = pill(if (quiz) "🧮 " + Words.calc else "❓ " + Words.quiz, if (quiz) 0xFFDCEBFF.toInt() else 0xFFFFD9CC.toInt()) {
+        // short screens: just the icon, so the quiz settings fit beside it
+        val mode = pill(if (short) (if (quiz) "🧮" else "❓") else if (quiz) "🧮 " + Words.calc else "❓ " + Words.quiz, if (quiz) 0xFFDCEBFF.toInt() else 0xFFFFD9CC.toInt()) {
             quiz = !quiz; if (quiz) newQuestion(); build()
         }
-        val second = if (quiz) quizRow() else thingRow()
+        val second = if (quiz) quizRow(short) else thingRow()
         if (short) {
             top.addView(second, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(6) })
             top.addView(mode, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
@@ -216,7 +217,7 @@ class CuentaActivity : Activity() {
     }
 
     /** Quiz settings: which sums, how big the numbers, and the stars so far. */
-    private fun quizRow(): View {
+    private fun quizRow(short: Boolean = false): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val colors = mapOf('+' to C.PLUS, '−' to C.MINUS, '×' to C.TIMES, '÷' to C.DIV, 'c' to C.CMP)
         for (o in "+−×÷c") {
@@ -229,11 +230,11 @@ class CuentaActivity : Activity() {
                     val nw = if (on) qops.replace(o.toString(), "") else qops + o
                     if (nw.isNotEmpty()) { qops = nw; tap(); newQuestion(); build() }
                 }
-            }, LinearLayout.LayoutParams(dp(48), dp(42)).apply { marginEnd = dp(5) })
+            }, LinearLayout.LayoutParams(dp(if (short) 40 else 48), dp(42)).apply { marginEnd = dp(if (short) 4 else 5) })
         }
         row.addView(pill(Words.upTo(qrange), 0xFFFFE6A8.toInt()) {
             qrange = when (qrange) { 10 -> 20; 20 -> 100; else -> 10 }; newQuestion(); build()
-        }.apply { textSize = 17f }, LinearLayout.LayoutParams(-2, dp(42)).apply { marginEnd = dp(6) })
+        }.apply { textSize = if (short) 15f else 17f; if (short) setPadding(dp(10), 0, dp(10), 0) }, LinearLayout.LayoutParams(-2, dp(42)).apply { marginEnd = dp(6) })
         row.addView(text("⭐ $stars" + if (streak >= 3) "  🔥$streak" else "", 20f, C.INK, bold).apply { tag = "score"; setPadding(dp(4), 0, dp(8), 0) })
         return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
     }
@@ -406,6 +407,7 @@ class CuentaActivity : Activity() {
         quiz = true; qa = m.groupValues[1].toInt(); qop = m.groupValues[2][0]; qb = m.groupValues[3].toInt()
         qhide = if (qop == 'c') 2 else m.groupValues[4].toIntOrNull() ?: 3
         intent?.getStringExtra("answer")?.let { ans = it }
+        hint = intent?.getBooleanExtra("hint", false) == true
     }
 
     private fun qResult() = when (qop) { '+' -> qa + qb; '−' -> qa - qb; '×' -> qa * qb; '÷' -> qa / qb; else -> 0 }
