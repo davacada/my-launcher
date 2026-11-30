@@ -17,9 +17,9 @@ adb shell settings put secure location_mode 3
 adb emu geo fix 15.45 46.25        # somewhere else
 # the app updated → MY_PACKAGE_REPLACED isn't sent on first install, so start it once and close it
 adb shell am start -n $P/.LetraActivity; sleep 6
-adb shell am force-stop $P 2>/dev/null; adb shell input keyevent 3
-adb shell am broadcast -a android.intent.action.MY_PACKAGE_REPLACED -n $P/.BootReceiver >/dev/null
-sleep 5
+# closed the way swiping it away does: process gone, registrations kept
+adb shell input keyevent 3; sleep 2; adb shell am kill $P; sleep 3
+adb shell pidof $P || echo "letra not running"
 echo "--- walking in to work"
 for k in $(seq 1 16); do adb emu geo fix 15.3972 46.2177 >/dev/null; sleep 15; done
 adb shell dumpsys notification --noredact | grep -E "android.title=|android.text=" | grep -iE "work" | head -5
