@@ -15,7 +15,10 @@ adb shell "run-as $P sh -c 'mkdir -p shared_prefs; cat > shared_prefs/work_place
 </map>
 XML
 adb shell cmd location set-location-enabled true; adb shell cmd location is-location-enabled
-adb emu geo fix 15.45 46.25        # somewhere else
+adb shell cmd location providers add-test-provider gps
+adb shell cmd location providers set-test-provider-enabled gps true
+put() { adb shell cmd location providers set-test-provider-location gps --location $1,$2 --accuracy 8; }
+put 46.25 15.45        # somewhere else
 # the app updated → MY_PACKAGE_REPLACED isn't sent on first install, so start it once and close it
 adb shell am start -n $P/.LetraActivity; sleep 6
 # closed the way swiping it away does: process gone, registrations kept
@@ -24,11 +27,11 @@ adb shell pidof $P || echo "letra not running"
 adb shell run-as $P cat shared_prefs/work_places.xml | head -5
 adb shell dumpsys location | grep -iA3 letra | head -20
 echo "--- walking in to work"
-for k in $(seq 1 12); do adb emu geo fix 15.3972 46.2177 >/dev/null; sleep 15; done
-adb shell cmd jobscheduler run -f com.davacada.letra 4201; sleep 20; adb emu geo fix 15.3972 46.2177; sleep 70; adb shell cmd jobscheduler run -f com.davacada.letra 4201; sleep 20
+for k in $(seq 1 12); do put 46.2177 15.3972; sleep 15; done
+adb shell cmd jobscheduler run -f com.davacada.letra 4201; sleep 20; put 46.2177 15.3972; sleep 70; adb shell cmd jobscheduler run -f com.davacada.letra 4201; sleep 20
 adb shell dumpsys notification --noredact | grep -E "android.title=|android.text=" | grep -iE "work" | head -5
 echo "--- leaving"
-for k in $(seq 1 6); do adb emu geo fix 15.43 46.24 >/dev/null; sleep 15; done
+for k in $(seq 1 6); do put 46.24 15.43; sleep 15; done
 adb shell cmd jobscheduler run -f com.davacada.letra 4201; sleep 20
 adb shell dumpsys notification --noredact | grep -E "android.title=|android.text=" | grep -iE "work" | head -5
 adb shell run-as $P cat shared_prefs/work_watch.xml
