@@ -84,6 +84,7 @@ object Places {
     fun arm(c: Context, done: ((String?) -> Unit)? = null) {
         val client = LocationServices.getGeofencingClient(c)
         client.removeGeofences(fencePi(c))
+        watch(c)
         if (!enabled(c)) { done?.invoke(null); return }
         if (!hasLocation(c) || !hasBackground(c)) { done?.invoke("Location “Allow all the time” is needed"); return }
         val places = load(c).filter { it.found }
@@ -104,6 +105,74 @@ object Places {
                 .addOnFailureListener { e -> done?.invoke("Couldn't set up: " + (e.message ?: "location is off?")) }
         } catch (e: SecurityException) { done?.invoke("Location permission is missing") }
     }
+
+    // ------------------------------------------------------------ backup watcher
+
+    private fun watchPi(c: Context) = PendingIntent.getBroadcast(c, 2, Intent(c, WatchReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+
+    /**
+     * Geofences alone wait for some app to ask for the location; when nothing does (Letra closed, phone idle) they can
+     * stay silent. So Letra also asks for a low-power location every few minutes and checks the places itself.
+     */
+    @SuppressLint("MissingPermission")
+    fun watch(c: Context) {
+        val fused = LocationServices.getFusedLocationProviderClient(c)
+        fused.removeLocationUpdates(watchPi(c))
+        if (!enabled(c) || !hasLocation(c) || !hasBackground(c)) return
+        val req = com.google.android.gms.location.LocationRequest.Builder(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, 3 * 60_000L)
+            .setMinUpdateIntervalMillis(60_000L).setMaxUpdateDelayMillis(5 * 60_000L).build()
+        try { fused.requestLocationUpdates(req, watchPi(c)) } catch (e: SecurityException) {}
+    }
+
+    /** True when Android won't put Letra to sleep (needed on phones that are strict about background apps). */
+    fun batteryFree(c: Context) = c.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName)
+
+    /** What the watcher saw: inside or outside work, since when, and what's been asked today. */
+    fun onLocation(c: Context, loc: android.location.Location) {
+        if (!enabled(c)) return
+        val places = load(c).filter { it.found }
+        fun dist(p: Place): Float { val r = FloatArray(1); android.location.Location.distanceBetween(loc.latitude, loc.longitude, p.lat, p.lng, r); return r[0] }
+        val work = places.filter { it.work }.minByOrNull { dist(it) }
+        val home = places.filter { !it.work }.minByOrNull { dist(it) }
+        val st = c.getSharedPreferences("work_watch", Context.MODE_PRIVATE)
+        val today = Work.today(); val now = Work.nowMin(); val nowMs = System.currentTimeMillis()
+        val note = Store(c).all().firstOrNull { it.mode == Note.WORK }
+        val open = note?.let { Work.openShift(it) }
+        val wasIn = st.getBoolean("in", false)
+        val acc = loc.accuracy.coerceAtMost(150f)
+        val dWork = work?.let { dist(it) } ?: Float.MAX_VALUE
+        // inside: well within the circle; outside: clearly beyond it (no flapping at the edge)
+        val inside = dWork < RADIUS + acc * 0.5f
+        val outside = dWork > RADIUS + 120f + acc * 0.5f
+        val where = work?.address?.substringBefore(",") ?: "work"
+        if (inside) {
+            if (!wasIn) st.edit().putBoolean("in", true).putLong("since", nowMs).putInt("sinceMin", now).apply()
+            val since = st.getLong("since", nowMs)
+            val cameToday = note?.shifts?.any { it.day == today && it.inMin != null } == true
+            if (!cameToday && nowMs - since >= 60_000L && st.getString("askedIn", "") != today) {
+                st.edit().putString("askedIn", today).apply()
+                ask(c, ASK_IN, st.getInt("sinceMin", now), where)
+            }
+        } else if (outside && wasIn) {
+            st.edit().putBoolean("in", false).apply()
+            if (open != null && st.getString("askedOut", "") != today) {
+                st.edit().putString("askedOut", today).apply()
+                c.getSharedPreferences("work_places", Context.MODE_PRIVATE).edit().putInt("leftAt", now).putString("leftDay", today).apply()
+                ask(c, ASK_OUT, now, where)
+            }
+        }
+        // got home with the shift still open, and nobody asked yet
+        if (home != null && open != null && dist(home) < RADIUS + acc * 0.5f && st.getString("askedOut", "") != today) {
+            st.edit().putString("askedOut", today).apply()
+            val p = c.getSharedPreferences("work_places", Context.MODE_PRIVATE)
+            ask(c, ASK_OUT, if (p.getString("leftDay", "") == today) p.getInt("leftAt", now) else now, "work")
+        }
+    }
+
+    /** The geofences asked: the watcher won't ask the same thing again today. */
+    fun markAsked(c: Context, kind: String) =
+        c.getSharedPreferences("work_watch", Context.MODE_PRIVATE).edit().putString(if (kind == ASK_IN) "askedIn" else "askedOut", Work.today()).apply()
 
     // ------------------------------------------------------------ asking
 
@@ -142,6 +211,7 @@ object Places {
             .addAction(Notification.Action.Builder(null, "Say it", say).build())
             .build()
         c.getSystemService(NotificationManager::class.java).notify(NOTE_ID, n)
+        markAsked(c, kind)
     }
 
     /** Replaces the question with what was written down; it goes away by itself. */
@@ -262,6 +332,14 @@ class FenceReceiver : BroadcastReceiver() {
                 Places.ask(c, Places.ASK_OUT, left, "work")
             }
         }
+    }
+}
+
+/** Low-power location updates from the backup watcher. */
+class WatchReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        val loc = com.google.android.gms.location.LocationResult.extractResult(i)?.lastLocation ?: return
+        Places.onLocation(c, loc)
     }
 }
 

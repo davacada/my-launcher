@@ -207,6 +207,18 @@ class WorkEditor(a: LetraActivity, n: Note) : Editor(a, n) {
         }
         box.addView(status)
         val on = Places.enabled(a)
+        if (on) {
+            val issues = listOfNotNull(
+                if (!Places.hasBackground(a)) "Location isn't set to “Allow all the time”" else null,
+                if (!Places.batteryFree(a)) "Battery saving can stop Letra in the background — tap to allow it" else null)
+            if (issues.isEmpty()) status.text = "Working in the background, also when Letra is closed."
+            else {
+                status.text = "⚠ " + issues.joinToString("\n⚠ ")
+                status.setOnClickListener {
+                    try { a.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + a.packageName))) } catch (e: Exception) {}
+                }
+            }
+        }
         val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, a.dp(14), 0, 0) }
         row.addView(a.bigButton(if (on) "Save" else "Turn on", R.drawable.i_pin, color, true) {
             places.forEachIndexed { i, p -> val t = edits[i].text.toString().trim(); if (t != p.address) { p.address = t; p.lat = 0.0; p.lng = 0.0 } }
@@ -278,6 +290,18 @@ class WorkEditor(a: LetraActivity, n: Note) : Editor(a, n) {
             a.permissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.POST_NOTIFICATIONS)) {
                 if (Places.hasLocation(a)) askPermissions(then) else a.toast("Letra needs your location for this")
             }
+            return
+        }
+        if (Places.hasBackground(a) && !Places.batteryFree(a) && !a.getSharedPreferences("work_places", 0).getBoolean("batteryAsked", false)) {
+            a.getSharedPreferences("work_places", 0).edit().putBoolean("batteryAsked", true).apply()
+            AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+                .setTitle("Keep Letra awake")
+                .setMessage("Your phone stops apps working in the background to save battery, which can silence these reminders when Letra is closed. On the next screen, allow Letra to run in the background.")
+                .setPositiveButton("Continue") { _, _ ->
+                    try { a.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + a.packageName))) } catch (e: Exception) {}
+                    a.main.postDelayed({ then() }, 600)
+                }
+                .setNegativeButton("Skip") { _, _ -> then() }.show()
             return
         }
         if (!Places.hasBackground(a)) {
