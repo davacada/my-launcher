@@ -20,6 +20,8 @@ adb shell am start -n $P/.LetraActivity; sleep 6
 # closed the way swiping it away does: process gone, registrations kept
 adb shell input keyevent 3; sleep 2; adb shell am kill $P; sleep 3
 adb shell pidof $P || echo "letra not running"
+adb shell run-as $P cat shared_prefs/work_places.xml | head -5
+adb shell dumpsys location | grep -iA3 letra | head -20
 echo "--- walking in to work"
 for k in $(seq 1 16); do adb emu geo fix 15.3972 46.2177 >/dev/null; sleep 15; done
 adb shell dumpsys notification --noredact | grep -E "android.title=|android.text=" | grep -iE "work" | head -5
@@ -27,4 +29,5 @@ echo "--- leaving"
 for k in $(seq 1 16); do adb emu geo fix 15.43 46.24 >/dev/null; sleep 15; done
 adb shell dumpsys notification --noredact | grep -E "android.title=|android.text=" | grep -iE "work" | head -5
 adb shell run-as $P cat shared_prefs/work_watch.xml
-adb logcat -d | grep -iE "FATAL|AndroidRuntime" | head -10
+adb logcat -d | grep -iE "FATAL|AndroidRuntime|LetraWatch|Geofenc" | head -40
+adb shell dumpsys notification --noredact | grep -iE "letra" | head -10

@@ -122,7 +122,7 @@ object Places {
         if (!enabled(c) || !hasLocation(c) || !hasBackground(c)) return
         val req = com.google.android.gms.location.LocationRequest.Builder(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, 3 * 60_000L)
             .setMinUpdateIntervalMillis(60_000L).setMaxUpdateDelayMillis(5 * 60_000L).build()
-        try { fused.requestLocationUpdates(req, watchPi(c)) } catch (e: SecurityException) {}
+        try { fused.requestLocationUpdates(req, watchPi(c)).addOnCompleteListener { t -> android.util.Log.i("LetraWatch", "watching: ${t.isSuccessful} ${t.exception?.message ?: ""}") } } catch (e: SecurityException) {}
     }
 
     /** True when Android won't put Letra to sleep (needed on phones that are strict about background apps). */
@@ -130,6 +130,7 @@ object Places {
 
     /** What the watcher saw: inside or outside work, since when, and what's been asked today. */
     fun onLocation(c: Context, loc: android.location.Location) {
+        android.util.Log.i("LetraWatch", "location ${loc.latitude},${loc.longitude} ±${loc.accuracy}")
         if (!enabled(c)) return
         val places = load(c).filter { it.found }
         fun dist(p: Place): Float { val r = FloatArray(1); android.location.Location.distanceBetween(loc.latitude, loc.longitude, p.lat, p.lng, r); return r[0] }
