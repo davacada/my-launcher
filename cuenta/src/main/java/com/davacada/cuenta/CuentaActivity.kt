@@ -126,23 +126,32 @@ class CuentaActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(6), dp(14), dp(10)) }
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
 
-        // top: name, language, what we count
+        // top: name, language, what we count. Short screens (OnePlus 5, 6 — 16:9 / 18:9) put it all in one row.
+        val screenDp = resources.displayMetrics.heightPixels / resources.displayMetrics.density
+        val short = !sideways && screenDp < 800
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(text("Cuenta", 30f, C.EQ, bold), LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(pill(if (Words.slovene) "SL" else "EN", 0xFFFFE6A8.toInt()) {
+        val lang = pill(if (Words.slovene) "SL" else "EN", 0xFFFFE6A8.toInt()) {
             Words.slovene = !Words.slovene; setVoice(); build()
-        }.apply { contentDescription = Words.s("Jezik: slovenščina", "Language: English") })
-        col.addView(top, LinearLayout.LayoutParams(-1, dp(48)))
-        col.addView(thingRow(), LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(4) })
+        }.apply { contentDescription = Words.s("Jezik: slovenščina", "Language: English") }
+        if (short) {
+            top.addView(thingRow(), LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(6) })
+            top.addView(lang)
+            col.addView(top, LinearLayout.LayoutParams(-1, dp(56)))
+        } else {
+            top.addView(text("Cuenta", 30f, C.EQ, bold), LinearLayout.LayoutParams(0, -2, 1f))
+            top.addView(lang)
+            col.addView(top, LinearLayout.LayoutParams(-1, dp(48)))
+            col.addView(thingRow(), LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(4) })
+        }
 
         // the sum, its picture, its sentence
         val view = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        sumText = text("", 36f, C.INK, bold).apply { gravity = Gravity.CENTER; maxLines = 1 }
+        sumText = text("", if (short) 30f else 36f, C.INK, bold).apply { gravity = Gravity.CENTER; maxLines = 1 }
         view.addView(sumText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         picture = Picture(this, face)
         view.addView(picture, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
         val sayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        sentence = text("", 19f, C.INK, face).apply { setLineSpacing(0f, 1.15f) }
+        sentence = text("", if (short) 16f else 19f, C.INK, face).apply { setLineSpacing(0f, 1.15f) }
         sayRow.addView(sentence, LinearLayout.LayoutParams(0, -2, 1f))
         sayRow.addView(pill("🔊", 0xFFDCEBFF.toInt()) { say() }.apply { contentDescription = Words.s("Preberi na glas", "Read it aloud") },
             LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
@@ -156,8 +165,7 @@ class CuentaActivity : Activity() {
             col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         } else {
             col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-            val screenDp = resources.displayMetrics.heightPixels / resources.displayMetrics.density
-            col.addView(keypad(), LinearLayout.LayoutParams(-1, dp(minOf(286, (screenDp * 0.36f).toInt()))).apply { topMargin = dp(8) })
+            col.addView(keypad(), LinearLayout.LayoutParams(-1, dp(minOf(286, (screenDp * (if (short) 0.33f else 0.36f)).toInt()))).apply { topMargin = dp(8) })
         }
         show(animate = false)
     }

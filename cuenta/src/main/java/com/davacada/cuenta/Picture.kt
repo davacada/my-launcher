@@ -29,6 +29,8 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
     private var scale = 1f
     private var d = dens
     private var fitKey = ""
+    /** The two numbers side by side instead of one under the other. */
+    private var compact = false
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face }
     private val r = RectF()
@@ -50,7 +52,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
 
     override fun onMeasure(w: Int, h: Int) {
         val width = MeasureSpec.getSize(w)
-        if (MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED) { setScale(1f); setMeasuredDimension(width, ceil(plan(width.toFloat(), null)).toInt()) }
+        if (MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED) { setScale(1f); compact = false; fitKey = ""; setMeasuredDimension(width, ceil(plan(width.toFloat(), null)).toInt()) }
         else setMeasuredDimension(width, MeasureSpec.getSize(h))
     }
 
@@ -61,12 +63,16 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
         val key = "$a|$b|$op|$done|${thing.emoji}|$width|$height|${Words.slovene}"
         if (key == fitKey) return
         fitKey = key
-        var s = 1f
-        while (true) {
-            setScale(s)
-            if (plan(width.toFloat(), null) <= height || s <= 0.3f) break
-            s -= 0.04f
+        // full size, one card under the other; if that doesn't fit, try the numbers side by side
+        // (bigger fruit than shrinking the tall layout), then shrink whichever is bigger at the size that fits
+        fun best(c: Boolean): Float {
+            compact = c
+            var s = 1f
+            while (true) { setScale(s); if (plan(width.toFloat(), null) <= height || s <= 0.2f) return s; s -= 0.03f }
         }
+        val tall = best(false)
+        if (tall < 0.85f) { val side = best(true); if (side > tall) return }
+        best(false)
     }
 
     override fun onDraw(cv: Canvas) { fit(); plan(width.toFloat(), cv) }
@@ -96,9 +102,12 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
                 }
             }
             op == '+' -> {
-                y = card(pad, y, full, Words.count(a, thing), K.A) { x, yy, ww -> items(a, x, yy, ww) }
-                y = sign(y, w, "+")
-                y = card(pad, y, full, Words.count(b!!, thing), K.B) { x, yy, ww -> items(b, x, yy, ww) }
+                if (compact) y = pair(y, full, Words.count(a, thing), K.A, a, "+", Words.count(b!!, thing), K.B, b)
+                else {
+                    y = card(pad, y, full, Words.count(a, thing), K.A) { x, yy, ww -> items(a, x, yy, ww) }
+                    y = sign(y, w, "+")
+                    y = card(pad, y, full, Words.count(b!!, thing), K.B) { x, yy, ww -> items(b, x, yy, ww) }
+                }
                 y = sign(y, w, "=")
                 y = card(pad, y, full, Words.count(a + b, thing), K.RES) { x, yy, ww -> items(a + b, x, yy, ww, appear = progress, split = a) }
             }
@@ -106,7 +115,8 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
                 if (b!! > a) return y   // the screen says why
                 if (a <= 20) {
                     y = card(pad, y, full, Words.count(a, thing) + " − " + b, K.A) { x, yy, ww -> items(a, x, yy, ww, crossed = b, crossP = min(1f, progress * 1.6f)) }
-                } else {
+                } else if (compact) y = pair(y, full, Words.count(a, thing), K.A, a, "−", Words.count(b, thing), K.B, b)
+                else {
                     y = card(pad, y, full, Words.count(a, thing), K.A) { x, yy, ww -> items(a, x, yy, ww) }
                     y = sign(y, w, "−")
                     y = card(pad, y, full, Words.count(b, thing), K.B) { x, yy, ww -> items(b, x, yy, ww) }
@@ -152,13 +162,13 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
     private fun reservedRest(w: Float): Float { val keep = cv; cv = null; val h = sign(0f, w, "x") + card(0f, 0f, w, "", K.REST) { x, yy, ww -> items((a ?: 0) % (b ?: 1), x, yy, ww) }; cv = keep; return h }
 
     /** A rounded card with a title; [content] draws inside and returns where it ended. */
-    private fun card(x: Float, y: Float, w: Float, title: String, color: Int, content: (Float, Float, Float) -> Float): Float {
+    private fun card(x: Float, y: Float, w: Float, title: String, color: Int, minH: Float = 0f, content: (Float, Float, Float) -> Float): Float {
         val inset = 14 * d
         val titleH = if (title.isEmpty()) 0f else 30 * d
         val keep = cv; cv = null
         val end = content(x + inset, y + inset + titleH, w - 2 * inset)     // measure only
         cv = keep
-        val h = end - y + inset
+        val h = maxOf(end - y + inset, minH - 6 * d)
         cv?.let { c ->
             p.color = color; r.set(x, y, x + w, y + h); c.drawRoundRect(r, 22 * d, 22 * d, p)
             if (title.isNotEmpty()) text(title, x + inset + 2 * d, y + inset + 20 * d, 20f, K.INK)
@@ -167,9 +177,24 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
         return y + h + 6 * d
     }
 
+    /** Two cards in one row with the sign between them; both as tall as the taller one. */
+    private fun pair(y: Float, w: Float, ta: String, ca: Int, na: Int, sg: String, tb: String, cb: Int, nb: Int): Float {
+        val gap = 30 * d
+        val cw = (w - gap) / 2
+        val keep = cv; cv = null
+        val h = maxOf(card(0f, y, cw, ta, ca) { x, yy, ww -> items(na, x, yy, ww) }, card(0f, y, cw, tb, cb) { x, yy, ww -> items(nb, x, yy, ww) }) - y
+        cv = keep
+        cv?.let {
+            card(0f, y, cw, ta, ca, h) { x, yy, ww -> items(na, x, yy, ww) }
+            card(cw + gap, y, cw, tb, cb, h) { x, yy, ww -> items(nb, x, yy, ww) }
+            text(sg, w / 2, y + h / 2 + 8 * d, 26f, K.INK, center = true)
+        }
+        return y + h
+    }
+
     private fun sign(y: Float, w: Float, s: String): Float {
-        cv?.let { text(s, w / 2, y + 34 * d, 32f, K.INK, center = true) }
-        return y + 46 * d
+        cv?.let { text(s, w / 2, y + 30 * d, 30f, K.INK, center = true) }
+        return y + 40 * d
     }
 
     private fun text(s: String, x: Float, y: Float, sp: Float, color: Int, center: Boolean = false): Float {
