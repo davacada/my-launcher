@@ -27,6 +27,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 class CuerdaActivity : Activity() {
 
@@ -118,6 +119,7 @@ class CuerdaActivity : Activity() {
                 .show()
         }
         Notes.a4 = prefs.getFloat("a4", 440f).toDouble()
+        Piano.load(this)
         window.setDecorFitsSystemWindows(false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -164,7 +166,10 @@ class CuerdaActivity : Activity() {
     private fun startAudio() {
         stopAudio()
         if (!hasMic()) return
-        if (tab == 0) {
+        if (tab == 0 && instrument.id == "piano") {
+            // 16 384 samples (0.37 s) for fine readings of overtones; a new reading every 46 ms
+            mic = Mic(16384, 2048) { block -> pianoBlock(block) }.also { it.start() }
+        } else if (tab == 0) {
             val (lo, hi) = range()
             val big = lo < 70
             mic = Mic(if (big) 8192 else 4096, if (big) 2048 else 1024) { block ->
@@ -185,6 +190,26 @@ class CuerdaActivity : Activity() {
         return Notes.freq(t.notes.min() - 6.0) to Notes.freq(t.notes.max() + 14.0)
     }
 
+    // MARK: piano listening
+
+    /** The key you tapped: readings stay on it (needed in the low bass, where notes are hard to name by ear). */
+    @Volatile private var lockedKey: Int? = null
+    @Volatile private var measuring = false
+
+    /** On the microphone thread: name the key (unless locked), then read it precisely from its overtones. */
+    private fun pianoBlock(block: FloatArray) {
+        if (measuring) { measureBlock(block); return }
+        var rms = 0.0; for (v in block) rms += v * v; rms = sqrt(rms / block.size)
+        if (rms < 0.003) { mainHandler.post { onPitch(null) }; return }
+        val key = lockedKey ?: run {
+            val y = Yin.detect(block.copyOfRange(block.size - 8192, block.size), 26.0, 4400.0) ?: return@run null
+            if (y.second < 0.75) null else Notes.midiOf(y.first).roundToInt().coerceIn(21, 108)
+        }
+        if (key == null) { mainHandler.post { onPitch(null) }; return }
+        val r = Piano.read(block, key, Piano.target(key))
+        mainHandler.post { onPitch(r?.let { it.first to (0.75 + 0.25 * it.second) }) }
+    }
+
     // MARK: tuner logic
 
     private fun onPitch(r: Pair<Double, Double>?) {
@@ -202,11 +227,12 @@ class CuerdaActivity : Activity() {
         val t = tuning()
         val strings = if (instrument.chromatic || chromaticMode || t == null) null else t.notes
         val target: Int = when {
+            instrument.id == "piano" && lockedKey != null -> lockedKey!!
             strings == null -> midiF.roundToInt()
             !auto && picked in strings.indices -> strings[picked]
             else -> strings.minBy { abs(it - midiF) }
         }
-        val stretch = if (instrument.id == "piano") Notes.pianoStretch(target) else 0.0
+        val stretch = if (instrument.id == "piano") Piano.stretchCents(target) else 0.0
         val raw = Notes.cents(fm, target.toDouble()) - stretch
         // steady the reading: follow quickly when the string is moved a lot, gently when it's close
         val cents = if (target != lastTarget || smoothCents.isNaN()) raw else {
@@ -466,7 +492,7 @@ class CuerdaActivity : Activity() {
     private fun toggleTone() {
         val t = tuning()
         val target = lastTarget ?: if (!instrument.chromatic && !chromaticMode && t != null) t.notes[if (picked in t.notes.indices) picked else 0] else 69
-        val stretch = if (instrument.id == "piano") Notes.pianoStretch(target) else 0.0
+        val stretch = if (instrument.id == "piano") Piano.stretchCents(target) else 0.0
         tone.toggle(Notes.freq(target + stretch / 100))
         render()
     }
@@ -474,7 +500,12 @@ class CuerdaActivity : Activity() {
     // MARK: Piano
 
     private fun pianoScreen() {
-        content.addView(hand("play one key at a time · stretched tuning", 21f, C.SUB, bold = false))
+        content.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(hand(Piano.label, 21f, C.INK, bold = false).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(marker(if (Piano.measured) "measure again" else "measure my piano", C.PINK, 20f) { startMeasure() })
+        })
+        content.addView(text(String.format(Locale.US, "stretch  A0 %+.0f · C2 %+.0f · A4 0 · C6 %+.0f · C8 %+.0f cents", Piano.stretchCents(21), Piano.stretchCents(36), Piano.stretchCents(84), Piano.stretchCents(108)).replace('-', '−'), 12f, C.SUB), lp(2))
         content.addView(bigNote(), lp(24))
         centsBar = CentsBar(this)
         content.addView(centsBar, LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(10) })
@@ -488,18 +519,114 @@ class CuerdaActivity : Activity() {
         content.addView(hzText, lp(6))
         keyboard = Keyboard(this).apply {
             startC = keyboardStart
-            onKey = { midi -> lastTarget = midi; lit = midi; invalidate(); tone.start(Notes.freq(midi + Notes.pianoStretch(midi) / 100)) }
+            // tap a key: listen only for it (tap it again to let the tuner find keys by itself)
+            onKey = { midi ->
+                lockedKey = if (lockedKey == midi) null else midi
+                lastTarget = midi; lit = midi; smoothCents = Double.NaN; invalidate()
+                if (tone.isPlaying) tone.freq = Piano.target(midi)
+                lockText?.text = lockedKey?.let { "listening for ${Notes.name(it)}${Notes.octave(it)} only · tap it again to unlock" } ?: "finding keys by itself · tap a key to lock it"
+            }
         }
         content.addView(keyboard, LinearLayout.LayoutParams(-1, dp(150)).apply { topMargin = dp(26) })
         content.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(marker("‹ lower", C.LAGOON) { moveOctave(-12) })
-            addView(hand("tap a key to hear it", 19f, C.SUB, false).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(hand(lockedKey?.let { "${Notes.name(it)}${Notes.octave(it)} locked" } ?: "tap a key to lock it", 19f, C.SUB, false).apply { gravity = Gravity.CENTER; lockText = this }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(marker("higher ›", C.LAGOON) { moveOctave(12) })
         }, lp(10))
         content.addView(LinearLayout(this).apply { gravity = Gravity.CENTER_HORIZONTAL; addView(marker(if (tone.isPlaying) "stop tone" else "reference tone", C.MANGO) { toggleTone() }) }, lp(14))
         showIdle()
     }
+
+    private var lockText: TextView? = null
+
+    // MARK: measuring the piano
+
+    private var mStep = 0
+    private var mOnset = 0          // blocks since the key was struck (-1: waiting for it)
+    private var mSum: DoubleArray? = null
+    private var mHz = 0.0
+    private var mBlocks = 0
+    private var mQuiet = 0
+    private val mResults = ArrayList<Pair<Int, Double>>()
+    private var mText: TextView? = null
+    private var mKeyText: TextView? = null
+
+    /**
+     * Six keys (A1 … A6), each struck firmly and left to ring: its overtones show how stiff its strings are
+     * (the inharmonicity), and from those Cuerda works out this piano's own stretch.
+     */
+    private fun startMeasure() {
+        mStep = 0; mResults.clear(); mOnset = -1; mSum = null; mBlocks = 0; mQuiet = 0
+        lockedKey = null
+        measuring = true
+        content.removeAllViews()
+        content.setPadding(dp(54), top + dp(2), dp(20), bottom + dp(120))
+        content.addView(hand("measure your piano", 40f).apply { highlight(C.PINK) })
+        content.addView(hand("Play each key firmly, once, and let it ring until the next one shows. Keep the room quiet; hold the phone near the strings or the soundboard.", 20f, C.SUB, false), lp(10))
+        content.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            mKeyText = hand("", 120f); addView(mKeyText)
+        }, lp(20))
+        mText = hand("", 24f).apply { gravity = Gravity.CENTER }
+        content.addView(mText, lp(6))
+        content.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(marker("skip this key", C.LAGOON) { nextMeasure(null) })
+            addView(View(this@CuerdaActivity), LinearLayout.LayoutParams(dp(16), 1))
+            addView(marker("cancel", C.CORAL) { measuring = false; render(); startAudio() })
+            if (Piano.measured) { addView(View(this@CuerdaActivity), LinearLayout.LayoutParams(dp(16), 1)); addView(marker("back to typical Yamaha", C.MANGO) { measuring = false; Piano.reset(this@CuerdaActivity); render(); startAudio() }) }
+        }, lp(26))
+        showMeasureStep()
+        startAudio()
+    }
+
+    private fun showMeasureStep() {
+        val k = Piano.MEASURE_KEYS.getOrNull(mStep) ?: return
+        mKeyText?.text = "${Notes.name(k)}${Notes.octave(k)}"
+        mText?.text = "key ${mStep + 1} of ${Piano.MEASURE_KEYS.size} · play it now"
+    }
+
+    /** Microphone thread: wait for the strike, skip the hammer's thump, then add up a second of ringing. */
+    private fun measureBlock(block: FloatArray) {
+        var rms = 0.0; for (v in block.copyOfRange(block.size - 2048, block.size)) rms += v * v; rms = sqrt(rms / 2048)
+        val key = Piano.MEASURE_KEYS.getOrNull(mStep) ?: return
+        if (mOnset < 0) { if (rms > 0.02) { mOnset = 0; mainHandler.post { mText?.text = "listening…" } }; return }
+        mOnset++
+        if (mOnset < 9) return                         // the block must be all ringing string, no strike
+        if (rms < 0.002) { mQuiet++; if (mQuiet > 3) finishKey(key); return }
+        val (mag, hz) = Piano.spectrum(block, 2)
+        val sum = mSum ?: DoubleArray(mag.size).also { mSum = it }
+        for (i in mag.indices) sum[i] += mag[i]
+        mHz = hz; mBlocks++
+        if (mBlocks >= 14) finishKey(key)              // about 1 s of ringing, after the 0.4 s strike
+    }
+
+    private fun finishKey(key: Int) {
+        val sum = mSum
+        val r = if (sum != null && mBlocks >= 4) Piano.measureB(sum, mHz, key) else null
+        mSum = null; mBlocks = 0; mQuiet = 0; mOnset = -1
+        mainHandler.post {
+            if (r == null) { mText?.text = "didn't hear it clearly · play ${Notes.name(key)}${Notes.octave(key)} again, a bit louder" }
+            else nextMeasure(r.first, r.second)
+        }
+    }
+
+    private fun nextMeasure(b: Double?, partials: Int = 0) {
+        val key = Piano.MEASURE_KEYS.getOrNull(mStep) ?: return
+        if (b != null) mResults.add(key to b)
+        mStep++
+        mOnset = -1; mSum = null; mBlocks = 0
+        if (mStep < Piano.MEASURE_KEYS.size) { showMeasureStep(); if (b != null) toast("${Notes.name(key)}${Notes.octave(key)} ✓ ($partials overtones)"); return }
+        measuring = false
+        if (mResults.size < 2) { toast("Not enough keys were heard · the typical Yamaha curve stays"); render(); startAudio(); return }
+        val date = java.text.SimpleDateFormat("d MMM", Locale.getDefault()).format(java.util.Date())
+        Piano.setMeasured(this, mResults, "your Yamaha grand · measured $date")
+        toast(String.format(Locale.US, "Measured: bass A0 %+.0f, top C8 %+.0f cents", Piano.stretchCents(21), Piano.stretchCents(108)))
+        render(); startAudio()
+    }
+
+    private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show()
 
     private fun moveOctave(d: Int) {
         keyboardStart = (keyboardStart + d).coerceIn(12, 96)
