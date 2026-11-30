@@ -144,8 +144,8 @@ class SumaActivity : Activity() {
         h.addView(text(if (calc.degrees) "DEG" else "RAD", 12f, t.sub, t.face(this, 600)).apply {
             letterSpacing = 0.12f; setPadding(dp(8), dp(10), dp(8), dp(10)); setOnClickListener { toggleDeg() }
         })
-        if (mode == "calc") h.addView(icon("M4 7h12M4 12h16M4 17h10", "History") { showHistory() }, LinearLayout.LayoutParams(dp(42), dp(42)))
-        h.addView(icon("M12 3a9 9 0 1 0 0 18c1.2 0 1.6-1 1-2-.7-1.2.1-2.5 1.5-2.5H17a4 4 0 0 0 4-4C21 7 17 3 12 3zM7.5 12.5h.01M9 8h.01M14.5 7.5h.01M17 11h.01", "Theme") { showThemes() },
+        if (mode == "calc") h.addView(icon("history", "History") { showHistory() }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        h.addView(icon("theme", "Theme") { showThemes() },
             LinearLayout.LayoutParams(dp(42), dp(42)))
         return h
     }
@@ -511,9 +511,8 @@ class SumaActivity : Activity() {
         text = s; setTextSize(TypedValue.COMPLEX_UNIT_SP, size); setTextColor(color); typeface = face; includeFontPadding = false
     }
 
-    /** An icon button drawn from an SVG path (24-unit box). */
-    private fun icon(path: String, desc: String, onClick: () -> Unit): View {
-        val pth = android.util.PathParser.createPathFromPathData(path)
+    /** An icon button: "history" (lines of sums) or "theme" (a palette), drawn in a 24-unit box. */
+    private fun icon(kind: String, desc: String, onClick: () -> Unit): View {
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE; strokeWidth = 1.8f; strokeCap = android.graphics.Paint.Cap.ROUND
             strokeJoin = android.graphics.Paint.Join.ROUND; color = theme.sub
@@ -521,7 +520,16 @@ class SumaActivity : Activity() {
         return object : View(this) {
             override fun onDraw(c: android.graphics.Canvas) {
                 val s = minOf(width, height) * 0.55f / 24f
-                c.save(); c.translate((width - 24 * s) / 2, (height - 24 * s) / 2); c.scale(s, s); c.drawPath(pth, paint); c.restore()
+                c.save(); c.translate((width - 24 * s) / 2, (height - 24 * s) / 2); c.scale(s, s)
+                if (kind == "history") { c.drawLine(4f, 7f, 16f, 7f, paint); c.drawLine(4f, 12f, 20f, 12f, paint); c.drawLine(4f, 17f, 12f, 17f, paint) }
+                else {
+                    c.drawCircle(12f, 12f, 9f, paint)
+                    paint.style = android.graphics.Paint.Style.FILL
+                    c.drawCircle(8f, 9.5f, 1.6f, paint); c.drawCircle(12.5f, 7.5f, 1.6f, paint); c.drawCircle(16f, 10.5f, 1.6f, paint)
+                    paint.style = android.graphics.Paint.Style.STROKE
+                    c.drawCircle(13f, 16f, 2.2f, paint)
+                }
+                c.restore()
             }
         }.apply {
             contentDescription = desc; isClickable = true

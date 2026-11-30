@@ -65,7 +65,7 @@ class GraphView(c: Context, private val t: Theme, private val calc: Calc) : View
         }
         override fun onSingleTapUp(e: MotionEvent): Boolean { traceX = if (traceX == null) wx(e.x) else null; invalidate(); return true }
         override fun onDoubleTap(e: MotionEvent): Boolean { reset(); return true }
-        override fun onLongPress(e: MotionEvent) { tracing = true; traceX = wx(e.x); performHapticFeedback(LONG_PRESS); invalidate() }
+        override fun onLongPress(e: MotionEvent) { tracing = true; traceX = wx(e.x); performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); invalidate() }
     })
 
     @SuppressLint("ClickableViewAccessibility")
