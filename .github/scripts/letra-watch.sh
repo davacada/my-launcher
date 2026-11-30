@@ -14,7 +14,7 @@ adb shell "run-as $P sh -c 'mkdir -p shared_prefs; cat > shared_prefs/work_place
     <string name="places">[{&quot;n&quot;:&quot;Work&quot;,&quot;a&quot;:&quot;Mestni trg 5b, Šentjur&quot;,&quot;w&quot;:true,&quot;lat&quot;:46.2177,&quot;lng&quot;:15.3972},{&quot;n&quot;:&quot;Home&quot;,&quot;a&quot;:&quot;Home&quot;,&quot;w&quot;:false,&quot;lat&quot;:46.3,&quot;lng&quot;:15.5}]</string>
 </map>
 XML
-adb shell settings put secure location_mode 3
+adb shell cmd location set-location-enabled true; adb shell cmd location is-location-enabled
 adb emu geo fix 15.45 46.25        # somewhere else
 # the app updated → MY_PACKAGE_REPLACED isn't sent on first install, so start it once and close it
 adb shell am start -n $P/.LetraActivity; sleep 6
