@@ -20,6 +20,8 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
     var b: Int? = null
     var op: Char? = null
     var done = false
+    /** Quiz: which part is the missing one — 1 the first number, 2 the second (or the sign, when comparing), 3 the result. */
+    var hide = 0
     var thing = Words.THINGS[0]
     /** 0 → 1 while the answer is being shown. */
     var progress = 1f; set(v) { field = v; invalidate() }
@@ -46,6 +48,9 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
         const val INK = 0xFF2B2B3A.toInt()
         const val SUB = 0xFF6B6B80.toInt()
         const val CROSS = 0xFFE5484D.toInt()
+        const val GLOW = 0xFFFFD45C.toInt()
+        const val QUIZ = 0xFFFFE9DF.toInt(); const val QUIZ_INK = 0xFFFF7A59.toInt()
+        const val CMP = 0xFF14A89A.toInt()
     }
 
     fun refresh() { requestLayout(); invalidate() }
@@ -60,7 +65,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
 
     /** The largest size at which the whole picture fits the space it has. */
     private fun fit() {
-        val key = "$a|$b|$op|$done|${thing.emoji}|$width|$height|${Words.slovene}"
+        val key = "$a|$b|$op|$done|${thing.emoji}|$width|$height|${Words.slovene}|$hide"
         if (key == fitKey) return
         fitKey = key
         // full size, one card under the other; if that doesn't fit, try the numbers side by side
@@ -89,11 +94,18 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
         val pad = 0f
         val full = w - 2 * pad
         when {
+            hide > 0 && !done -> y = quizPlan(y, full, w)
+            op == 'c' && done -> {
+                val bb = b ?: 0
+                val sg = if (a > bb) ">" else if (a < bb) "<" else "="
+                y = pair(y, full, Words.count(a, thing), K.A, { x, yy, ww -> items(a, x, yy, ww, glow = if (a > bb) bb else -1) },
+                    sg, Words.count(bb, thing), K.B, { x, yy, ww -> items(bb, x, yy, ww, glow = if (bb > a) a else -1) }, K.CMP, 40f)
+            }
             !done -> {
                 // still typing: what's there so far
                 y = card(pad, y, full, Words.count(a, thing), K.A) { x, yy, ww -> items(a, x, yy, ww) }
                 if (op != null) {
-                    y = sign(y, w, opChar(op!!))
+                    y = sign(y, w, if (op == 'c') "?" else opChar(op!!))
                     if (b != null) y = card(pad, y, full, if (op == '×') Words.s("v vsaki košarici: ", "in each basket: ") + Words.count(b, thing)
                         else if (op == '÷') Words.s("krožnikov: ", "plates: ") + b else Words.count(b, thing), K.B) { x, yy, ww ->
                         if (op == '÷') plates(b, x, yy, ww) else items(b, x, yy, ww)
@@ -102,7 +114,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
                 }
             }
             op == '+' -> {
-                if (compact) y = pair(y, full, Words.count(a, thing), K.A, a, "+", Words.count(b!!, thing), K.B, b)
+                if (compact) y = pair(y, full, Words.count(a, thing), K.A, { x, yy, ww -> items(a, x, yy, ww) }, "+", Words.count(b!!, thing), K.B, { x, yy, ww -> items(b, x, yy, ww) })
                 else {
                     y = card(pad, y, full, Words.count(a, thing), K.A) { x, yy, ww -> items(a, x, yy, ww) }
                     y = sign(y, w, "+")
@@ -115,7 +127,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
                 if (b!! > a) return y   // the screen says why
                 if (a <= 20) {
                     y = card(pad, y, full, Words.count(a, thing) + " − " + b, K.A) { x, yy, ww -> items(a, x, yy, ww, crossed = b, crossP = min(1f, progress * 1.6f)) }
-                } else if (compact) y = pair(y, full, Words.count(a, thing), K.A, a, "−", Words.count(b, thing), K.B, b)
+                } else if (compact) y = pair(y, full, Words.count(a, thing), K.A, { x, yy, ww -> items(a, x, yy, ww) }, "−", Words.count(b, thing), K.B, { x, yy, ww -> items(b, x, yy, ww) })
                 else {
                     y = card(pad, y, full, Words.count(a, thing), K.A) { x, yy, ww -> items(a, x, yy, ww) }
                     y = sign(y, w, "−")
@@ -178,18 +190,60 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
     }
 
     /** Two cards in one row with the sign between them; both as tall as the taller one. */
-    private fun pair(y: Float, w: Float, ta: String, ca: Int, na: Int, sg: String, tb: String, cb: Int, nb: Int): Float {
-        val gap = 30 * d
+    private fun pair(y: Float, w: Float, ta: String, ca: Int, fa: (Float, Float, Float) -> Float, sg: String,
+                     tb: String, cb: Int, fb: (Float, Float, Float) -> Float, sgColor: Int = K.INK, sgSize: Float = 26f): Float {
+        val gap = (if (sgSize > 30f) 40 else 30) * d
         val cw = (w - gap) / 2
         val keep = cv; cv = null
-        val h = maxOf(card(0f, y, cw, ta, ca) { x, yy, ww -> items(na, x, yy, ww) }, card(0f, y, cw, tb, cb) { x, yy, ww -> items(nb, x, yy, ww) }) - y
+        val h = maxOf(card(0f, y, cw, ta, ca, content = fa), card(0f, y, cw, tb, cb, content = fb)) - y
         cv = keep
         cv?.let {
-            card(0f, y, cw, ta, ca, h) { x, yy, ww -> items(na, x, yy, ww) }
-            card(cw + gap, y, cw, tb, cb, h) { x, yy, ww -> items(nb, x, yy, ww) }
-            text(sg, w / 2, y + h / 2 + 8 * d, 26f, K.INK, center = true)
+            card(0f, y, cw, ta, ca, h, fa)
+            card(cw + gap, y, cw, tb, cb, h, fb)
+            text(sg, w / 2, y + h / 2 + sgSize * 0.35f * d, sgSize, if (sg == "?") K.QUIZ_INK else sgColor, center = true)
         }
         return y + h
+    }
+
+    // ---------------------------------------------------------------- quiz: the parts we know, and a "?" for the missing one
+
+    private fun quizPlan(y0: Float, full: Float, w: Float): Float {
+        val a = a ?: return y0; val b = b ?: return y0
+        var y = y0
+        val o = op ?: return y
+        val r = when (o) { '+' -> a + b; '−' -> a - b; '×' -> a * b; '÷' -> if (b == 0) 0 else a / b; else -> 0 }
+        val qm: (Float, Float, Float) -> Float = { x, yy, ww -> text("?", x + ww / 2, yy + 46 * d, 48f, K.QUIZ_INK, center = true); yy + 60 * d }
+        fun part(i: Int): Triple<String, Int, (Float, Float, Float) -> Float> {
+            if (i == hide && o != 'c') return Triple("?", K.QUIZ, qm)
+            return when (o) {
+                '×' -> when (i) {
+                    1 -> Triple(Words.baskets(a), K.BASKET, { x, yy, ww -> items(a, x, yy, ww, e = "🧺") })
+                    2 -> Triple(Words.s("v vsaki: ", "in each: ") + Words.count(b, thing), K.B, { x, yy, ww -> items(b, x, yy, ww) })
+                    else -> Triple(Words.count(r, thing), K.RES, { x, yy, ww -> items(r, x, yy, ww) })
+                }
+                '÷' -> when (i) {
+                    1 -> Triple(Words.count(a, thing), K.A, { x, yy, ww -> items(a, x, yy, ww) })
+                    2 -> Triple(Words.plates(b), K.PLATE, { x, yy, ww -> items(b, x, yy, ww, e = "🍽️") })
+                    else -> Triple(Words.each + ": " + Words.count(r, thing), K.RES, { x, yy, ww -> items(r, x, yy, ww) })
+                }
+                else -> when (i) {
+                    1 -> Triple(Words.count(a, thing), K.A, { x, yy, ww -> items(a, x, yy, ww) })
+                    2 -> Triple(Words.count(b, thing), K.B, { x, yy, ww -> items(b, x, yy, ww) })
+                    else -> Triple(Words.count(r, thing), K.RES, { x, yy, ww -> items(r, x, yy, ww) })
+                }
+            }
+        }
+        val p1 = part(1); val p2 = part(2)
+        if (o == 'c') return pair(y, full, p1.first, p1.second, p1.third, "?", p2.first, p2.second, p2.third, K.CMP, 40f)
+        if (compact) y = pair(y, full, p1.first, p1.second, p1.third, o.toString(), p2.first, p2.second, p2.third)
+        else {
+            y = card(0f, y, full, p1.first, p1.second, content = p1.third)
+            y = sign(y, w, o.toString())
+            y = card(0f, y, full, p2.first, p2.second, content = p2.third)
+        }
+        y = sign(y, w, "=")
+        val p3 = part(3)
+        return card(0f, y, full, p3.first, p3.second, content = p3.third)
     }
 
     private fun sign(y: Float, w: Float, s: String): Float {
@@ -211,11 +265,11 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
         bm
     }
 
-    private fun drawThing(x: Float, y: Float, s: Float, alpha: Int = 255, scale: Float = 1f) {
+    private fun drawThing(x: Float, y: Float, s: Float, alpha: Int = 255, scale: Float = 1f, e: String = thing.emoji) {
         val c = cv ?: return
         val px = (s * scale).toInt().coerceAtLeast(4)
         p.alpha = alpha
-        c.drawBitmap(emoji(thing.emoji, px), x + (s - px) / 2, y + (s - px) / 2, p)
+        c.drawBitmap(emoji(e, px), x + (s - px) / 2, y + (s - px) / 2, p)
         p.alpha = 255
     }
 
@@ -223,9 +277,10 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
      * [n] things in the box at (x, y) of width w. Up to 20: rows of five, like a ten-frame.
      * More: hundreds as squares, tens as bars of ten, then the ones.
      */
-    private fun items(n: Int, x: Float, y: Float, w: Float, appear: Float = 1f, split: Int = -1, crossed: Int = 0, crossP: Float = 1f): Float {
+    private fun items(n: Int, x: Float, y: Float, w: Float, appear: Float = 1f, split: Int = -1, crossed: Int = 0, crossP: Float = 1f,
+                      e: String = thing.emoji, glow: Int = -1): Float {
         if (n <= 0) { text("0", x, y + 22 * d, 22f, K.SUB); return y + 30 * d }
-        if (n > 20) return placeValue(n, x, y, w, appear)
+        if (n > 20) return placeValue(n, x, y, w, appear, e)
         val s = min(52 * d, w / 5.6f)
         val gap = s * 0.12f
         val shown = (n * appear).toInt().let { if (appear >= 1f) n else it }
@@ -234,6 +289,10 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
             val ix = x + col * (s + gap) + (if (col >= 5) gap else 0f)
             val iy = y + row * (s + gap) + (row / 2) * gap * 2      // a little space after every ten
             if (i >= shown) continue
+            if (glow in 0..i) {   // the extra ones, when comparing
+                p.color = K.GLOW; p.alpha = (255 * progress).toInt().coerceIn(0, 255)
+                cv?.drawCircle(ix + s / 2, iy + s / 2, s * 0.56f, p); p.alpha = 255
+            }
             if (split >= 0) {   // which group each one came from
                 p.color = if (i < split) K.A_DOT else K.B_DOT
                 cv?.drawCircle(ix + s / 2, iy + s / 2, s * 0.52f, p)
@@ -241,7 +300,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
             val eaten = crossed > 0 && i >= n - crossed
             val k = if (eaten) ((crossP * crossed) - (i - (n - crossed))).coerceIn(0f, 1f) else 0f
             val pop = if (appear < 1f && i == shown - 1) 0.7f else 1f
-            drawThing(ix, iy, s, if (k > 0) (255 - 150 * k).toInt() else 255, pop)
+            drawThing(ix, iy, s, if (k > 0) (255 - 150 * k).toInt() else 255, pop, e)
             if (k > 0) {
                 p.color = K.CROSS; p.strokeWidth = 4 * d; p.strokeCap = Paint.Cap.ROUND
                 val e = s * 0.15f
@@ -254,7 +313,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
     }
 
     /** 234 → two squares of a hundred, three bars of ten, four single ones — and the words under them. */
-    private fun placeValue(n: Int, x: Float, y: Float, w: Float, appear: Float): Float {
+    private fun placeValue(n: Int, x: Float, y: Float, w: Float, appear: Float, e: String = thing.emoji): Float {
         val h = n / 100; val t = (n / 10) % 10; val o = n % 10
         val alpha = (255 * appear).toInt().coerceIn(0, 255)
         var yy = y
@@ -269,7 +328,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
                 val col = k % 3; val row = k / 3
                 val sx = x + col * (sq + 8 * d); val sy = yy + row * (sq + 26 * d)
                 cv?.let { c -> p.color = 0x22000000; r.set(sx - 3 * d, sy - 3 * d, sx + sq + 3 * d, sy + sq + 3 * d); c.drawRoundRect(r, 8 * d, 8 * d, p) }
-                for (i in 0 until 100) drawThing(sx + (i % 10) * ts * 1.04f, sy + (i / 10) * ts * 1.04f, ts, alpha)
+                for (i in 0 until 100) drawThing(sx + (i % 10) * ts * 1.04f, sy + (i / 10) * ts * 1.04f, ts, alpha, 1f, e)
                 text("100", sx + sq / 2, sy + sq + 18 * d, 14f, K.SUB, center = true)
             }
             yy += ((h + 2) / 3) * (sq + 26 * d) + 6 * d
@@ -281,7 +340,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
             for (k in 0 until t) {
                 val bx = x + k * (bw + 6 * d)
                 cv?.let { c -> p.color = 0x22000000; r.set(bx, yy, bx + bw, yy + bh); c.drawRoundRect(r, 6 * d, 6 * d, p) }
-                for (i in 0 until 10) drawThing(bx + 0.05f * ts + (i % 2) * ts * 1.04f, yy + 0.1f * ts + (i / 2) * ts * 1.02f, ts, alpha)
+                for (i in 0 until 10) drawThing(bx + 0.05f * ts + (i % 2) * ts * 1.04f, yy + 0.1f * ts + (i / 2) * ts * 1.02f, ts, alpha, 1f, e)
                 text("10", bx + bw / 2, yy + bh + 16 * d, 13f, K.SUB, center = true)
             }
             yy += bh + 24 * d
@@ -289,7 +348,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
         // ones
         if (o > 0) {
             val s = min(40 * d, w / 9.6f)
-            for (k in 0 until o) drawThing(x + k * s * 1.06f, yy, s, alpha)
+            for (k in 0 until o) drawThing(x + k * s * 1.06f, yy, s, alpha, 1f, e)
             yy += s + 6 * d
         }
         yy += text(Words.places(n), x, yy + 16 * d, 14f, K.SUB) + 4 * d

@@ -47,7 +47,19 @@ object Words {
     private fun word(n: Int, w: Pair<List<String>, Pair<String, String>>) =
         if (slovene) "$n ${w.first[slForm(n)]}" else "$n ${if (n == 1) w.second.first else w.second.second}"
 
+    fun baskets(n: Int) = word(n, basket)
+    fun plates(n: Int) = word(n, plateNom)
+    private val plateNom = listOf("krožnik", "krožnika", "krožniki", "krožnikov") to ("plate" to "plates")
+
     // ---------------------------------------------------------------- sentences
+
+    /** 7 > 5: which is bigger, by how much, and how to remember the sign. */
+    fun compare(a: Int, b: Int) = when {
+        a > b -> s("$a je več kot $b – v prvi skupini jih je ${a - b} več. ", "$a is greater than $b – the first group has ${a - b} more. ") + mouth
+        a < b -> s("$a je manj kot $b – v drugi skupini jih je ${b - a} več. ", "$a is less than $b – the second group has ${b - a} more. ") + mouth
+        else -> s("$a je enako $b – obe skupini sta enako veliki.", "$a equals $b – both groups are the same size.")
+    }
+    private val mouth get() = s("Odprti kljun je vedno obrnjen proti večjemu številu.", "The open mouth always faces the bigger number.")
 
     fun add(a: Int, b: Int, t: Thing) = if (slovene) "${count(a, t)} in ${count(b, t)} je skupaj ${count(a + b, t)}."
         else "${count(a, t)} and ${count(b, t)} make ${count(a + b, t)}."
@@ -83,4 +95,31 @@ object Words {
     val typeSum get() = s("Vtipkaj račun, npr. 3 + 2", "Type a sum, like 3 + 2")
     val left get() = s("ostane", "left")
     val each get() = s("vsak", "each")
+
+    // ---------------------------------------------------------------- quiz
+    val quiz get() = s("Kviz", "Quiz")
+    val calc get() = s("Račun", "Calc")
+    val check get() = s("Preveri ✓", "Check ✓")
+    val next get() = s("Naprej ▶", "Next ▶")
+    val findNumber get() = s("Katero število manjka?", "Which number is missing?")
+    val findSign get() = s("Kateri znak manjka: <, > ali =?", "Which sign is missing: <, > or =?")
+    val tryAgain get() = s("Ni čisto prav – poskusi še enkrat!", "Not quite – try again!")
+    val bravo get() = if (slovene) listOf("Bravo!", "Odlično!", "Super!", "Tako je!", "Mojster!").random()
+        else listOf("Well done!", "Great!", "Super!", "That's right!", "Brilliant!").random()
+    fun upTo(n: Int) = s("do $n", "to $n")
+
+    /** A nudge towards the missing part. */
+    fun hint(a: Int, b: Int, op: Char, hide: Int): String {
+        val r = when (op) { '+' -> a + b; '−' -> a - b; '×' -> a * b; '÷' -> a / b; else -> 0 }
+        val h = s("Namig: ", "Hint: ")
+        return h + when {
+            op == 'c' -> s("preštej obe skupini. Odprti kljun je obrnjen proti večjemu.", "count both groups. The open mouth faces the bigger one.")
+            hide == 3 -> s("preštej na sliki.", "count them in the picture.")
+            op == '+' -> if (hide == 1) "$r − $b = ?" else "$r − $a = ?"
+            op == '−' -> if (hide == 1) "$r + $b = ?" else "$a − $r = ?"
+            op == '×' -> if (hide == 1) "$r ÷ $b = ?" else "$r ÷ $a = ?"
+            op == '÷' -> if (hide == 1) "$r × $b = ?" else "$a ÷ $r = ?"
+            else -> ""
+        }
+    }
 }
