@@ -15,6 +15,7 @@ adb shell "run-as $P sh -c 'mkdir -p shared_prefs; cat > shared_prefs/work_place
 </map>
 XML
 adb shell cmd location set-location-enabled true; adb shell cmd location is-location-enabled
+adb shell appops set com.android.shell android:mock_location allow
 adb shell cmd location providers add-test-provider gps
 adb shell cmd location providers set-test-provider-enabled gps true
 put() { adb shell cmd location providers set-test-provider-location gps --location $1,$2 --accuracy 8; }
