@@ -76,10 +76,10 @@ class CuentaActivity : Activity() {
         intent?.getStringExtra("sum")?.let { demo(it) }
         intent?.getIntExtra("thing", -1)?.takeIf { it >= 0 }?.let { thingIdx = it }
         window.statusBarColor = C.BG; window.navigationBarColor = C.BG
-        window.insetsController?.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         root = FrameLayout(this).apply { setBackgroundColor(C.BG) }
         setContentView(root)
+        window.insetsController?.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         root.setOnApplyWindowInsetsListener { v, ins ->
             val bars = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom); ins
