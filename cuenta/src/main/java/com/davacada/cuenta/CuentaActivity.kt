@@ -146,7 +146,7 @@ class CuentaActivity : Activity() {
             col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         } else {
             col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-            col.addView(keypad(), LinearLayout.LayoutParams(-1, dp(300)).apply { topMargin = dp(8) })
+            col.addView(keypad(), LinearLayout.LayoutParams(-1, dp(286)).apply { topMargin = dp(8) })
         }
         show(animate = false)
     }
@@ -176,7 +176,9 @@ class CuentaActivity : Activity() {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (k in r) {
                 val color = when (k) { "+" -> C.PLUS; "−" -> C.MINUS; "×" -> C.TIMES; "÷" -> C.DIV; "=" -> C.EQ; "C" -> C.CLEAR; "🎲" -> 0xFFDCEBFF.toInt(); else -> C.NUM }
-                val key = text(k, if (k.length == 1 && k[0].isDigit()) 32f else 30f, if (k == "=") Color.WHITE else C.INK, bold).apply {
+                val sign = k in setOf("+", "−", "×", "÷", "=")
+                val key = text(k, if (k.length == 1 && k[0].isDigit()) 32f else if (sign) 34f else 28f, if (k == "=") Color.WHITE else C.INK,
+                    if (sign) Typeface.create(Typeface.DEFAULT, 700, false) else bold).apply {
                     gravity = Gravity.CENTER
                     background = RippleDrawable(ColorStateList.valueOf(0x33000000), GradientDrawable().apply {
                         setColor(color); cornerRadius = dpf(22f); setStroke(dp(2), 0x1A000000)
