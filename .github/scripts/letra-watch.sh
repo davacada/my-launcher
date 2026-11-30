@@ -1,0 +1,30 @@
+#!/bin/bash
+# Letra: reminders on, app closed; the phone "walks" into work and out again. Do the questions come?
+adb shell settings put global hide_error_dialogs 1
+adb install -r letra/build/outputs/apk/debug/letra-debug.apk
+P=com.davacada.letra
+for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION POST_NOTIFICATIONS; do adb shell pm grant $P android.permission.$p; done
+adb shell dumpsys deviceidle whitelist +$P
+# work at Mestni trg 5b (Šentjur), home far away
+adb shell "run-as $P sh -c 'mkdir -p shared_prefs; cat > shared_prefs/work_places.xml'" <<'XML'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <boolean name="on" value="true" />
+    <string name="places">[{&quot;n&quot;:&quot;Work&quot;,&quot;a&quot;:&quot;Mestni trg 5b, Šentjur&quot;,&quot;w&quot;:true,&quot;lat&quot;:46.2177,&quot;lng&quot;:15.3972},{&quot;n&quot;:&quot;Home&quot;,&quot;a&quot;:&quot;Home&quot;,&quot;w&quot;:false,&quot;lat&quot;:46.3,&quot;lng&quot;:15.5}]</string>
+</map>
+XML
+adb shell settings put secure location_mode 3
+adb emu geo fix 15.45 46.25        # somewhere else
+# the app updated → MY_PACKAGE_REPLACED isn't sent on first install, so start it once and close it
+adb shell am start -n $P/.LetraActivity; sleep 6
+adb shell am force-stop $P 2>/dev/null; adb shell input keyevent 3
+adb shell am broadcast -a android.intent.action.MY_PACKAGE_REPLACED -n $P/.BootReceiver >/dev/null
+sleep 5
+echo "--- walking in to work"
+for k in $(seq 1 16); do adb emu geo fix 15.3972 46.2177 >/dev/null; sleep 15; done
+adb shell dumpsys notification --noredact | grep -E "android.title=|android.text=" | grep -iE "work" | head -5
+echo "--- leaving"
+for k in $(seq 1 16); do adb emu geo fix 15.43 46.24 >/dev/null; sleep 15; done
+adb shell dumpsys notification --noredact | grep -E "android.title=|android.text=" | grep -iE "work" | head -5
+adb shell run-as $P cat shared_prefs/work_watch.xml
+adb logcat -d | grep -iE "FATAL|AndroidRuntime" | head -10
