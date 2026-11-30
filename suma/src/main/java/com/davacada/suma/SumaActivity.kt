@@ -181,13 +181,12 @@ class SumaActivity : Activity() {
                 setOnLongClickListener { fns[i].clear(); activeFn = i; refresh(); true }
             }
             fnRows.add(row)
-            side.addView(row, LinearLayout.LayoutParams(-1, dp(if (sideways) 40 else 42)).apply { bottomMargin = dp(4) })
+            side.addView(row, LinearLayout.LayoutParams(-1, dp(if (sideways) 32 else 42)).apply { bottomMargin = dp(if (sideways) 3 else 4) })
         }
         if (sideways) {
             val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             body.addView(gBox, LinearLayout.LayoutParams(0, -1, 1.25f).apply { marginEnd = dp(12) })
-            side.addView(chipRow(), LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(6) })
-            side.addView(basicGrid(true), LinearLayout.LayoutParams(-1, 0, 1f))
+            side.addView(graphPad(), LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
             body.addView(side, LinearLayout.LayoutParams(0, -1, 1f))
             col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
         } else {
@@ -213,6 +212,20 @@ class SumaActivity : Activity() {
             val kind = when { k == "=" || k == "↵" -> 'e'; k in setOf("÷", "×", "−", "+") -> 'o'; k in setOf("AC", "( )", "%", "x") -> 'f'; else -> 'n' }
             KeyView(this, t, k, kind) { basic(k) }.apply { textSizeSp = if (small) 20f else 28f }
         } })
+    }
+
+    /** Sideways in Graph: three science columns beside the number pad, so nothing has to scroll. */
+    private fun graphPad(): View {
+        val t = theme
+        val sciCols = listOf(listOf("sin", "cos", "tan"), listOf("x²", "xʸ", "√x"), listOf("ln", "log", "eˣ"), listOf("(", ")", "π"), listOf("|x|", "e", "1/x"))
+        val basic = listOf(listOf("AC", "( )", "x", "÷"), listOf("7", "8", "9", "×"), listOf("4", "5", "6", "−"), listOf("1", "2", "3", "+"), listOf("±", "0", ".", "↵"))
+        return grid(sciCols.zip(basic).map { (sc, b) ->
+            sc.map { k -> KeyView(this, t, k, 's') { scientific(k) }.apply { textSizeSp = 14f } } +
+            b.map { k ->
+                val kind = when { k == "↵" -> 'e'; k in setOf("÷", "×", "−", "+") -> 'o'; k in setOf("AC", "( )", "x") -> 'f'; else -> 'n' }
+                KeyView(this, t, k, kind) { basic(k) }.apply { textSizeSp = 17f }
+            }
+        })
     }
 
     /** The science keys sideways: (label, label with 2nd). */
