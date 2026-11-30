@@ -24,7 +24,11 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
     /** 0 → 1 while the answer is being shown. */
     var progress = 1f; set(v) { field = v; invalidate() }
 
-    private val d = resources.displayMetrics.density
+    private val dens = resources.displayMetrics.density
+    /** Everything is drawn at this size (1 = full); smaller when the screen is short, so it all fits without scrolling. */
+    private var scale = 1f
+    private var d = dens
+    private var fitKey = ""
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face }
     private val r = RectF()
@@ -46,10 +50,26 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
 
     override fun onMeasure(w: Int, h: Int) {
         val width = MeasureSpec.getSize(w)
-        setMeasuredDimension(width, ceil(plan(width.toFloat(), null)).toInt())
+        if (MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED) { setScale(1f); setMeasuredDimension(width, ceil(plan(width.toFloat(), null)).toInt()) }
+        else setMeasuredDimension(width, MeasureSpec.getSize(h))
     }
 
-    override fun onDraw(cv: Canvas) { plan(width.toFloat(), cv) }
+    private fun setScale(s: Float) { scale = s; d = dens * s }
+
+    /** The largest size at which the whole picture fits the space it has. */
+    private fun fit() {
+        val key = "$a|$b|$op|$done|${thing.emoji}|$width|$height|${Words.slovene}"
+        if (key == fitKey) return
+        fitKey = key
+        var s = 1f
+        while (true) {
+            setScale(s)
+            if (plan(width.toFloat(), null) <= height || s <= 0.3f) break
+            s -= 0.04f
+        }
+    }
+
+    override fun onDraw(cv: Canvas) { fit(); plan(width.toFloat(), cv) }
 
     // ---------------------------------------------------------------- the picture, measured and drawn by the same code
 
@@ -153,7 +173,7 @@ class Picture(c: Context, private val face: Typeface) : View(c) {
     }
 
     private fun text(s: String, x: Float, y: Float, sp: Float, color: Int, center: Boolean = false): Float {
-        tp.textSize = sp * resources.displayMetrics.scaledDensity; tp.color = color
+        tp.textSize = sp * resources.displayMetrics.scaledDensity * scale.coerceAtLeast(0.6f); tp.color = color
         tp.textAlign = if (center) Paint.Align.CENTER else Paint.Align.LEFT
         cv?.drawText(s, x, y, tp)
         return tp.textSize * 1.2f

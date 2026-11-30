@@ -5,6 +5,10 @@ on:
     inputs:
       script:
         default: roll-test
+      api:
+        default: '34'
+      arch:
+        default: x86_64
 
 jobs:
   run:
@@ -30,8 +34,8 @@ jobs:
       - name: Run on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
-          arch: x86_64
+          api-level: ${{ inputs.api }}
+          arch: ${{ inputs.arch }}
           target: google_apis
           disable-animations: true
           profile: pixel_6

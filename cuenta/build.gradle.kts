@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "com.davacada.cuenta"
-        minSdk = 30
+        minSdk = 25
         targetSdk = 35
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"

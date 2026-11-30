@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.util.TypedValue
@@ -55,7 +56,7 @@ class CuentaActivity : Activity() {
     private lateinit var picture: Picture
     private lateinit var sumText: TextView
     private lateinit var sentence: TextView
-    private lateinit var scroll: ScrollView
+    private lateinit var scroll: View
     private var anim: ValueAnimator? = null
     private var tts: TextToSpeech? = null
     private var ttsOk = false
@@ -78,11 +79,19 @@ class CuentaActivity : Activity() {
         window.statusBarColor = C.BG; window.navigationBarColor = C.BG
         root = FrameLayout(this).apply { setBackgroundColor(C.BG) }
         setContentView(root)
-        window.insetsController?.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
-        root.setOnApplyWindowInsetsListener { v, ins ->
-            val bars = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom); ins
+        // dark icons on the light bars — the new way on Android 11+, the old way on older phones (OnePlus 5, 6 …)
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+            root.setOnApplyWindowInsetsListener { v, ins ->
+                val bars = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom); ins
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+            if (Build.VERSION.SDK_INT < 26) window.navigationBarColor = Color.BLACK
         }
         build()
         tts = TextToSpeech(this) { st -> ttsOk = st == TextToSpeech.SUCCESS; setVoice() }
@@ -99,7 +108,8 @@ class CuentaActivity : Activity() {
     override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
 
     private fun font(w: Int): Typeface = try {
-        Typeface.Builder(assets, "fonts/fredoka.ttf").setFontVariationSettings("'wght' $w").build()
+        if (Build.VERSION.SDK_INT >= 26) Typeface.Builder(assets, "fonts/fredoka.ttf").setFontVariationSettings("'wght' $w").build()
+        else Typeface.createFromAsset(assets, "fonts/fredoka.ttf")
     } catch (e: Exception) { Typeface.DEFAULT_BOLD }
 
     private fun setVoice() {
@@ -127,17 +137,17 @@ class CuentaActivity : Activity() {
 
         // the sum, its picture, its sentence
         val view = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        sumText = text("", 40f, C.INK, bold).apply { gravity = Gravity.CENTER }
+        sumText = text("", 36f, C.INK, bold).apply { gravity = Gravity.CENTER; maxLines = 1 }
         view.addView(sumText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         picture = Picture(this, face)
-        view.addView(picture, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        view.addView(picture, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
         val sayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         sentence = text("", 19f, C.INK, face).apply { setLineSpacing(0f, 1.15f) }
         sayRow.addView(sentence, LinearLayout.LayoutParams(0, -2, 1f))
         sayRow.addView(pill("🔊", 0xFFDCEBFF.toInt()) { say() }.apply { contentDescription = Words.s("Preberi na glas", "Read it aloud") },
             LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
-        view.addView(sayRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(10) })
-        scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(view) }
+        view.addView(sayRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(4) })
+        scroll = view
 
         if (sideways) {
             val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -146,7 +156,8 @@ class CuentaActivity : Activity() {
             col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         } else {
             col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-            col.addView(keypad(), LinearLayout.LayoutParams(-1, dp(286)).apply { topMargin = dp(8) })
+            val screenDp = resources.displayMetrics.heightPixels / resources.displayMetrics.density
+            col.addView(keypad(), LinearLayout.LayoutParams(-1, dp(minOf(286, (screenDp * 0.36f).toInt()))).apply { topMargin = dp(8) })
         }
         show(animate = false)
     }
@@ -178,7 +189,7 @@ class CuentaActivity : Activity() {
                 val color = when (k) { "+" -> C.PLUS; "−" -> C.MINUS; "×" -> C.TIMES; "÷" -> C.DIV; "=" -> C.EQ; "C" -> C.CLEAR; "🎲" -> 0xFFDCEBFF.toInt(); else -> C.NUM }
                 val sign = k in setOf("+", "−", "×", "÷", "=")
                 val key = text(k, if (k.length == 1 && k[0].isDigit()) 32f else if (sign) 34f else 28f, if (k == "=") Color.WHITE else C.INK,
-                    if (sign) Typeface.create(Typeface.DEFAULT, 700, false) else bold).apply {
+                    if (sign) Typeface.DEFAULT_BOLD else bold).apply {
                     gravity = Gravity.CENTER
                     background = RippleDrawable(ColorStateList.valueOf(0x33000000), GradientDrawable().apply {
                         setColor(color); cornerRadius = dpf(22f); setStroke(dp(2), 0x1A000000)
@@ -280,7 +291,6 @@ class CuentaActivity : Activity() {
                 addUpdateListener { picture.progress = it.animatedValue as Float }
                 start()
             }
-            scroll.post { scroll.smoothScrollTo(0, 0) }
         } else picture.progress = 1f
     }
 
