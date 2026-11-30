@@ -27,16 +27,70 @@ class Calc {
     private var t: List<String> = emptyList()
     private var i = 0
 
-    fun evaluate(tokens: List<String>): Double {
+    /** The value of x (graphs, the solver, ∫ and d/dx); NaN when the sum has no x. */
+    private var xv = Double.NaN
+
+    fun evaluate(tokens: List<String>, x: Double = Double.NaN): Double {
         if (tokens.isEmpty()) throw Err("empty")
-        val open = tokens.count { it.endsWith("(") } - tokens.count { it == ")" }
-        t = tokens + List(max(0, open)) { ")" }
-        i = 0
-        val v = expr()
-        if (i < t.size) throw Err("Syntax error")
+        val v = sub(closed(tokens), x)
         if (v.isNaN()) throw Err("Not a number")
         if (v.isInfinite()) throw Err(if (tokens.contains("÷")) "Can't divide by 0" else "Too big")
         return v
+    }
+
+    /** For graphs and the solver: NaN instead of an error. */
+    fun valueAt(tokens: List<String>, x: Double): Double = try { sub(tokens, x) } catch (e: Exception) { Double.NaN }
+
+    fun closed(tokens: List<String>): List<String> {
+        val open = tokens.count { it.endsWith("(") } - tokens.count { it == ")" }
+        return tokens + List(max(0, open)) { ")" }
+    }
+
+    /** Evaluates [tokens] with x = [x], keeping the parser's place (∫ and d/dx call this inside a sum). */
+    private fun sub(tokens: List<String>, x: Double): Double {
+        val st = t; val si = i; val sx = xv
+        t = tokens; i = 0; xv = x
+        try {
+            val v = expr()
+            if (i < t.size) throw Err("Syntax error")
+            return v
+        } finally { t = st; i = si; xv = sx }
+    }
+
+    /** "∫(" … ")" with commas at the top level: the argument token lists. */
+    private fun args(): List<List<String>> {
+        val out = mutableListOf<List<String>>(); var cur = mutableListOf<String>(); var depth = 0
+        while (true) {
+            val s = next() ?: throw Err("Syntax error")
+            when {
+                s.endsWith("(") -> { depth++; cur.add(s) }
+                s == ")" -> if (depth == 0) { out.add(cur); return out } else { depth--; cur.add(s) }
+                s == "," && depth == 0 -> { out.add(cur); cur = mutableListOf() }
+                else -> cur.add(s)
+            }
+        }
+    }
+
+    private fun integral(f: List<String>, a: Double, b: Double): Double {
+        if (a == b) return 0.0
+        // Simpson's rule, refined until it settles
+        var n = 64; var prev = Double.NaN
+        while (n <= 1 shl 14) {
+            val h = (b - a) / n
+            var sum = sub(f, a) + sub(f, b)
+            for (k in 1 until n) sum += (if (k % 2 == 1) 4 else 2) * sub(f, a + k * h)
+            val v = sum * h / 3
+            if (!v.isFinite()) throw Err("Doesn't converge")
+            if (abs(v - prev) <= 1e-10 * max(1.0, abs(v))) return v
+            prev = v; n *= 2
+        }
+        return prev
+    }
+
+    private fun derivative(f: List<String>, at: Double): Double {
+        val h = 1e-4 * max(1.0, abs(at))
+        // five-point stencil
+        return (-sub(f, at + 2 * h) + 8 * sub(f, at + h) - 8 * sub(f, at - h) + sub(f, at - 2 * h)) / (12 * h)
     }
 
     private fun peek() = t.getOrNull(i)
@@ -74,7 +128,7 @@ class Calc {
     }
 
     private fun startsOperand(s: String) = s.first().isDigit() || s.first() == '.' || s.endsWith("(") ||
-        s in setOf("π", "e", "Ans", "Rand", "√", "∛")
+        s in setOf("π", "e", "Ans", "Rand", "√", "∛", "x")
 
     private var lastPct = false
 
@@ -114,6 +168,17 @@ class Calc {
             "e" -> E
             "Ans" -> ans
             "Rand" -> Math.random()
+            "x" -> if (xv.isNaN()) throw Err("x only works in Graph, Solve, ∫ and d/dx") else xv
+            "∫(" -> { val a = args(); if (a.size != 3) throw Err("∫(f, from, to)"); integral(a[0], sub(a[1], xv), sub(a[2], xv)) }
+            "d/dx(" -> { val a = args(); if (a.size != 2) throw Err("d/dx(f, at x)"); derivative(a[0], sub(a[1], xv)) }
+            "Σ(" -> {
+                val a = args(); if (a.size != 3) throw Err("Σ(f, from, to)")
+                val lo = sub(a[1], xv); val hi = sub(a[2], xv)
+                if (lo != floor(lo) || hi != floor(hi) || hi - lo > 1_000_000) throw Err("Σ needs whole numbers")
+                var acc = 0.0; var k = lo
+                while (k <= hi) { acc += sub(a[0], k); k++ }
+                acc
+            }
             "(" -> inner()
             "√" -> unary().let { if (it < 0) throw Err("Not a real number"); sqrt(it) }
             "∛" -> cbrt(unary())
@@ -224,7 +289,64 @@ class Calc {
         return v
     }
 
+    /**
+     * Real solutions of left = right in x: scans for sign changes and near-touches over wide ranges,
+     * then narrows each one down. Up to 12, sorted.
+     */
+    fun solve(tokens: List<String>): List<Double> {
+        val k = tokens.indexOf("=")
+        val left = if (k < 0) tokens else tokens.subList(0, k)
+        val right = if (k < 0) listOf("0") else tokens.subList(k + 1, tokens.size)
+        if (left.isEmpty() || right.isEmpty()) throw Err("Write both sides of =")
+        if ("x" !in tokens) throw Err("Use x for the unknown")
+        val l = closed(left); val r = closed(right)
+        fun f(x: Double) = valueAt(l, x) - valueAt(r, x)
+        val found = ArrayList<Double>()
+        fun add(x: Double) {
+            val v = f(x)
+            if (!v.isFinite()) return
+            val scale = max(1.0, abs(valueAt(l, x)) + abs(valueAt(r, x)))
+            if (abs(v) > 1e-7 * scale) return
+            val nice = Calc.tidy(x)
+            if (found.none { abs(it - nice) <= 1e-7 * max(1.0, abs(nice)) }) found.add(nice)
+        }
+        for ((lo, hi, n) in listOf(Triple(-10.0, 10.0, 4000), Triple(-1000.0, 1000.0, 8000), Triple(-1e6, 1e6, 4000))) {
+            val h = (hi - lo) / n
+            var x0 = lo; var y0 = f(x0)
+            var yPrev = Double.NaN
+            for (s in 1..n) {
+                val x1 = lo + s * h; val y1 = f(x1)
+                if (y0.isFinite() && y1.isFinite()) {
+                    if (y0 == 0.0) add(x0)
+                    else if (y0 * y1 < 0) {
+                        // bisect; skip poles (the value blows up instead of shrinking)
+                        var a = x0; var b = x1; var fa = y0
+                        repeat(200) { val m = (a + b) / 2; val fm = f(m); if (!fm.isFinite()) return@repeat; if (fa * fm <= 0) b = m else { a = m; fa = fm } }
+                        val m = (a + b) / 2
+                        if (abs(f(m)) < 1e3 * max(abs(y0), abs(y1))) add(m)
+                    } else if (yPrev.isFinite() && abs(y0) < abs(yPrev) && abs(y0) < abs(y1)) {
+                        // touches zero without crossing (x² = 0): polish the minimum of |f|
+                        var a = x0 - h; var b = x1
+                        repeat(120) { val m1 = a + (b - a) / 3; val m2 = b - (b - a) / 3; if (abs(f(m1)) < abs(f(m2))) b = m2 else a = m1 }
+                        add((a + b) / 2)
+                    }
+                }
+                yPrev = y0; x0 = x1; y0 = y1
+                if (found.size >= 12) break
+            }
+        }
+        if (found.isEmpty()) throw Err("No real solution found")
+        return found.sorted()
+    }
+
     companion object {
+        /** 1.9999999999 → 2, 0.333333333334 → itself. */
+        fun tidy(x: Double): Double {
+            val r = Math.round(x).toDouble()
+            if (abs(x - r) < 1e-9 * max(1.0, abs(x))) return if (r == 0.0) 0.0 else r
+            return BigDecimal(x).round(MathContext(12)).toDouble()
+        }
+
         /** 12 significant digits, no float noise (0.1 + 0.2 = 0.3), scientific when it has to be. */
         fun format(v: Double, group: Boolean = true): String {
             if (v == 0.0) return "0"

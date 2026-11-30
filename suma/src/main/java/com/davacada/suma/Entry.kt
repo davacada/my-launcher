@@ -15,7 +15,7 @@ class Entry {
     private fun last() = tokens.lastOrNull()
     private fun isNumber(s: String?) = s != null && (s.first().isDigit() || s.first() == '.')
     /** Something a value ends with: a number, a constant, ")" or a postfix mark. */
-    private fun endsValue() = last()?.let { isNumber(it) || it == ")" || it in postfix || it in setOf("π", "e", "Ans", "Rand") } == true
+    private fun endsValue() = last()?.let { isNumber(it) || it == ")" || it in postfix || it in setOf("π", "e", "Ans", "Rand", "x") } == true
 
     private fun startFresh() { if (done) { tokens.clear(); done = false } }
     private fun carryOn() { if (done) { tokens.clear(); tokens.add("Ans"); done = false } }
@@ -64,6 +64,15 @@ class Entry {
     /** A separate number or constant (10 of 10ˣ, 2 of 2ˣ) — never glued onto the number before it. */
     fun value(v: String) { startFresh(); tokens.add(v) }
 
+    /** x, the unknown (Graph, Solve, inside ∫ and d/dx). */
+    fun x() { startFresh(); tokens.add("x") }
+
+    /** Between the parts of ∫(f, a, b). */
+    fun comma() { if (endsValue()) tokens.add(",") }
+
+    /** The equals sign of an equation (Solve). */
+    fun equation() { if (endsValue() && "=" !in tokens) tokens.add("=") }
+
     fun open() { startFresh(); tokens.add("(") }
 
     fun close() {
@@ -81,7 +90,7 @@ class Entry {
         if (done) carryOn()
         // flip the sign of the last number (or of what's in the last bracket)
         val l = last() ?: run { tokens.add("−"); return }
-        if (isNumber(l) || l in setOf("π", "e", "Ans")) {
+        if (isNumber(l) || l in setOf("π", "e", "Ans", "x")) {
             val k = tokens.size - 1
             if (k >= 1 && tokens[k - 1] == "−" && (k == 1 || tokens[k - 2] in binary || tokens[k - 2].endsWith("("))) tokens.removeAt(k - 1)
             else tokens.add(k, "−")
@@ -106,6 +115,8 @@ class Entry {
                 isNumber(s) -> append(groupNumber(s))
                 s in setOf("+", "×", "÷", "^", "mod", "nCr", "nPr") -> append(if (s == "^") "^" else " $s ")
                 s == "ʸ√" -> append(" ʸ√ ")
+                s == "," -> append(", ")
+                s == "=" -> append(" = ")
                 s == "−" -> append(if (prev == null || prev in binary || prev.endsWith("(") || prev == "−") "−" else " − ")
                 else -> append(s)
             }
