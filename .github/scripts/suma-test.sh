@@ -3,7 +3,7 @@ adb shell settings put global hide_error_dialogs 1
 adb install -r suma/build/outputs/apk/debug/suma-debug.apk
 P=com.davacada.suma/.SumaActivity
 adb logcat -c
-adb shell am start -S -n $P --es selftest 1; sleep 5
+adb shell am start -S -n $P --es selftest 1; sleep 10
 adb logcat -d -s SUMATEST:I | cut -c 30- | head -40
 shot() { adb shell am start -S -n $P "$@" >/dev/null; sleep 4; }
 i=0

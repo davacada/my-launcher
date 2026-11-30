@@ -27,58 +27,64 @@ class Calc {
     private var t: List<String> = emptyList()
     private var i = 0
 
-    /** The value of x (graphs, the solver, ∫ and d/dx); NaN when the sum has no x. */
-    private var xv = Double.NaN
+    /** A compiled sum: its value for a given x. */
+    fun interface F { fun at(x: Double): Double }
 
     fun evaluate(tokens: List<String>, x: Double = Double.NaN): Double {
         if (tokens.isEmpty()) throw Err("empty")
-        val v = sub(closed(tokens), x)
+        val v = compile(tokens).at(x)
         if (v.isNaN()) throw Err("Not a number")
         if (v.isInfinite()) throw Err(if (tokens.contains("÷")) "Can't divide by 0" else "Too big")
         return v
     }
 
-    /** For graphs and the solver: NaN instead of an error. */
-    fun valueAt(tokens: List<String>, x: Double): Double = try { sub(tokens, x) } catch (e: Exception) { Double.NaN }
+    /** Turns tokens into a function of x once, so graphs and the solver can call it thousands of times. */
+    fun compile(tokens: List<String>): F {
+        val st = t; val si = i
+        t = closed(tokens); i = 0
+        try {
+            val f = expr()
+            if (i < t.size) throw Err("Syntax error")
+            return f
+        } finally { t = st; i = si }
+    }
+
+    /** For graphs: null when it doesn't parse. */
+    fun compileOrNull(tokens: List<String>): F? = try { if (tokens.isEmpty()) null else compile(tokens) } catch (e: Exception) { null }
+
+    /** NaN instead of an error. */
+    fun safe(f: F, x: Double): Double = try { f.at(x) } catch (e: Exception) { Double.NaN }
+
+    fun valueAt(tokens: List<String>, x: Double): Double = try { compile(tokens).at(x) } catch (e: Exception) { Double.NaN }
 
     fun closed(tokens: List<String>): List<String> {
         val open = tokens.count { it.endsWith("(") } - tokens.count { it == ")" }
         return tokens + List(max(0, open)) { ")" }
     }
 
-    /** Evaluates [tokens] with x = [x], keeping the parser's place (∫ and d/dx call this inside a sum). */
-    private fun sub(tokens: List<String>, x: Double): Double {
-        val st = t; val si = i; val sx = xv
-        t = tokens; i = 0; xv = x
-        try {
-            val v = expr()
-            if (i < t.size) throw Err("Syntax error")
-            return v
-        } finally { t = st; i = si; xv = sx }
-    }
-
-    /** "∫(" … ")" with commas at the top level: the argument token lists. */
-    private fun args(): List<List<String>> {
+    /** "∫(" … ")" with commas at the top level: each argument compiled. */
+    private fun args(): List<F> {
         val out = mutableListOf<List<String>>(); var cur = mutableListOf<String>(); var depth = 0
         while (true) {
             val s = next() ?: throw Err("Syntax error")
             when {
                 s.endsWith("(") -> { depth++; cur.add(s) }
-                s == ")" -> if (depth == 0) { out.add(cur); return out } else { depth--; cur.add(s) }
+                s == ")" -> if (depth == 0) { out.add(cur); break } else { depth--; cur.add(s) }
                 s == "," && depth == 0 -> { out.add(cur); cur = mutableListOf() }
                 else -> cur.add(s)
             }
         }
+        return out.map { if (it.isEmpty()) throw Err("Something's missing between the commas") else compile(it) }
     }
 
-    private fun integral(f: List<String>, a: Double, b: Double): Double {
+    private fun integral(f: F, a: Double, b: Double): Double {
         if (a == b) return 0.0
         // Simpson's rule, refined until it settles
         var n = 64; var prev = Double.NaN
         while (n <= 1 shl 14) {
             val h = (b - a) / n
-            var sum = sub(f, a) + sub(f, b)
-            for (k in 1 until n) sum += (if (k % 2 == 1) 4 else 2) * sub(f, a + k * h)
+            var sum = f.at(a) + f.at(b)
+            for (k in 1 until n) sum += (if (k % 2 == 1) 4 else 2) * f.at(a + k * h)
             val v = sum * h / 3
             if (!v.isFinite()) throw Err("Doesn't converge")
             if (abs(v - prev) <= 1e-10 * max(1.0, abs(v))) return v
@@ -87,42 +93,48 @@ class Calc {
         return prev
     }
 
-    private fun derivative(f: List<String>, at: Double): Double {
+    private fun derivative(f: F, at: Double): Double {
         val h = 1e-4 * max(1.0, abs(at))
-        // five-point stencil
-        return (-sub(f, at + 2 * h) + 8 * sub(f, at + h) - 8 * sub(f, at - h) + sub(f, at - 2 * h)) / (12 * h)
+        return (-f.at(at + 2 * h) + 8 * f.at(at + h) - 8 * f.at(at - h) + f.at(at - 2 * h)) / (12 * h)
     }
 
     private fun peek() = t.getOrNull(i)
     private fun next() = t.getOrNull(i++)
 
-    private fun expr(): Double {
+    private fun expr(): F {
         var v = term().first
         while (true) {
             val op = peek() ?: break
             if (op != "+" && op != "−") break
             i++
             val (r, pct) = term()
-            val rr = if (pct) v * r else r      // 200 + 10% = 220
-            v = if (op == "+") v + rr else v - rr
+            val l = v
+            v = when {
+                pct && op == "+" -> F { x -> val a = l.at(x); a + a * r.at(x) }   // 200 + 10% = 220
+                pct -> F { x -> val a = l.at(x); a - a * r.at(x) }
+                op == "+" -> F { x -> l.at(x) + r.at(x) }
+                else -> F { x -> l.at(x) - r.at(x) }
+            }
         }
         return v
     }
 
-    /** The value, and whether it was a bare percentage (for a + b%). */
-    private fun term(): Pair<Double, Boolean> {
+    /** The function, and whether it was a bare percentage (for a + b%). */
+    private fun term(): Pair<F, Boolean> {
         var (v, pct) = unaryP()
         while (true) {
             val op = peek() ?: break
+            val l = v
             when (op) {
-                "×" -> { i++; v *= unaryP().first; pct = false }
-                "÷" -> { i++; val d = unaryP().first; if (d == 0.0) throw Err("Can't divide by 0"); v /= d; pct = false }
-                "mod" -> { i++; val d = unaryP().first; if (d == 0.0) throw Err("Can't divide by 0"); v = v - d * floor(v / d); pct = false }
-                "nCr" -> { i++; v = nCr(v, unaryP().first); pct = false }
-                "nPr" -> { i++; v = nPr(v, unaryP().first); pct = false }
-                "ʸ√" -> { i++; val x = unaryP().first; v = root(x, v); pct = false }
-                else -> if (startsOperand(op)) { v *= unaryP().first; pct = false } else break   // 2π, 3(4), 2sin(30)
+                "×" -> { i++; val r = unaryP().first; v = F { x -> l.at(x) * r.at(x) } }
+                "÷" -> { i++; val r = unaryP().first; v = F { x -> val d = r.at(x); if (d == 0.0) throw Err("Can't divide by 0"); l.at(x) / d } }
+                "mod" -> { i++; val r = unaryP().first; v = F { x -> val a = l.at(x); val d = r.at(x); if (d == 0.0) throw Err("Can't divide by 0"); a - d * floor(a / d) } }
+                "nCr" -> { i++; val r = unaryP().first; v = F { x -> nCr(l.at(x), r.at(x)) } }
+                "nPr" -> { i++; val r = unaryP().first; v = F { x -> nPr(l.at(x), r.at(x)) } }
+                "ʸ√" -> { i++; val r = unaryP().first; v = F { x -> root(r.at(x), l.at(x)) } }
+                else -> if (startsOperand(op)) { val r = unaryP().first; v = F { x -> l.at(x) * r.at(x) } } else break   // 2π, 3(4), 2sin(30), 5x
             }
+            pct = false
         }
         return v to pct
     }
@@ -132,61 +144,75 @@ class Calc {
 
     private var lastPct = false
 
-    private fun unaryP(): Pair<Double, Boolean> { lastPct = false; val v = unary(); return v to lastPct }
+    private fun unaryP(): Pair<F, Boolean> { lastPct = false; val v = unary(); return v to lastPct }
 
-    private fun unary(): Double = when (peek()) {
-        "−" -> { i++; -unary() }
+    private fun unary(): F = when (peek()) {
+        "−" -> { i++; val u = unary(); F { x -> -u.at(x) } }
         "+" -> { i++; unary() }
         else -> power()
     }
 
-    private fun power(): Double {
+    private fun power(): F {
         val b = postfix()
-        if (peek() == "^") { i++; lastPct = false; val e = unary(); return b.pow(e).also { if (b < 0 && e != floor(e) && it.isNaN()) throw Err("Not a real number") } }
+        if (peek() == "^") {
+            i++; lastPct = false
+            val e = unary()
+            return F { x ->
+                val bb = b.at(x); val ee = e.at(x)
+                val r = bb.pow(ee)
+                if (bb < 0 && ee != floor(ee) && r.isNaN()) throw Err("Not a real number")
+                r
+            }
+        }
         return b
     }
 
-    private fun postfix(): Double {
+    private fun postfix(): F {
         var v = primary()
         while (true) {
+            val f = v
             when (peek()) {
-                "!" -> { i++; v = fact(v); lastPct = false }
-                "%" -> { i++; v /= 100.0; lastPct = true }
-                "²" -> { i++; v *= v; lastPct = false }
-                "³" -> { i++; v = v * v * v; lastPct = false }
-                "⁻¹" -> { i++; if (v == 0.0) throw Err("Can't divide by 0"); v = 1 / v; lastPct = false }
+                "!" -> { i++; v = F { x -> fact(f.at(x)) }; lastPct = false }
+                "%" -> { i++; v = F { x -> f.at(x) / 100.0 }; lastPct = true }
+                "²" -> { i++; v = F { x -> val a = f.at(x); a * a }; lastPct = false }
+                "³" -> { i++; v = F { x -> val a = f.at(x); a * a * a }; lastPct = false }
+                "⁻¹" -> { i++; v = F { x -> val a = f.at(x); if (a == 0.0) throw Err("Can't divide by 0"); 1 / a }; lastPct = false }
                 else -> return v
             }
         }
     }
 
-    private fun primary(): Double {
+    private fun const(v: Double) = F { v }
+
+    private fun primary(): F {
         val s = next() ?: throw Err("Syntax error")
-        if (s.first().isDigit() || s.first() == '.') return number(s)
+        if (s.first().isDigit() || s.first() == '.') return const(number(s))
         return when (s) {
-            "π" -> PI
-            "e" -> E
-            "Ans" -> ans
-            "Rand" -> Math.random()
-            "x" -> if (xv.isNaN()) throw Err("x only works in Graph, Solve, ∫ and d/dx") else xv
-            "∫(" -> { val a = args(); if (a.size != 3) throw Err("∫(f, from, to)"); integral(a[0], sub(a[1], xv), sub(a[2], xv)) }
-            "d/dx(" -> { val a = args(); if (a.size != 2) throw Err("d/dx(f, at x)"); derivative(a[0], sub(a[1], xv)) }
+            "π" -> const(PI)
+            "e" -> const(E)
+            "Ans" -> const(ans)
+            "Rand" -> F { Math.random() }
+            "x" -> F { x -> if (x.isNaN()) throw Err("x only works in Graph, Solve, ∫ and d/dx") else x }
+            "(" -> inner()
+            "√" -> { val u = unary(); F { x -> val a = u.at(x); if (a < 0) throw Err("Not a real number"); sqrt(a) } }
+            "∛" -> { val u = unary(); F { x -> cbrt(u.at(x)) } }
+            "∫(" -> { val a = args(); if (a.size != 3) throw Err("∫(f, from, to)"); F { x -> integral(a[0], a[1].at(x), a[2].at(x)) } }
+            "d/dx(" -> { val a = args(); if (a.size != 2) throw Err("d/dx(f, at x)"); F { x -> derivative(a[0], a[1].at(x)) } }
             "Σ(" -> {
                 val a = args(); if (a.size != 3) throw Err("Σ(f, from, to)")
-                val lo = sub(a[1], xv); val hi = sub(a[2], xv)
-                if (lo != floor(lo) || hi != floor(hi) || hi - lo > 1_000_000) throw Err("Σ needs whole numbers")
-                var acc = 0.0; var k = lo
-                while (k <= hi) { acc += sub(a[0], k); k++ }
-                acc
+                F { x ->
+                    val lo = a[1].at(x); val hi = a[2].at(x)
+                    if (lo != floor(lo) || hi != floor(hi) || hi - lo > 1_000_000) throw Err("Σ needs whole numbers")
+                    var acc = 0.0; var k = lo
+                    while (k <= hi) { acc += a[0].at(k); k++ }
+                    acc
+                }
             }
-            "(" -> inner()
-            "√" -> unary().let { if (it < 0) throw Err("Not a real number"); sqrt(it) }
-            "∛" -> cbrt(unary())
-            else -> if (s.endsWith("(")) func(s.dropLast(1), inner()) else throw Err("Syntax error")
+            else -> if (s.endsWith("(")) { val name = s.dropLast(1); val arg = inner(); F { x -> func(name, arg.at(x)) } } else throw Err("Syntax error")
         }
     }
 
-    private fun inner(): Double {
+    private fun inner(): F {
         val v = expr()
         if (next() != ")") throw Err("Syntax error")
         return v
@@ -194,9 +220,7 @@ class Calc {
 
     /** "1.5", "2E-3", "6.02E23" */
     private fun number(s: String): Double {
-        var str = s
-        // EE then a sign then digits arrive as one number token: 6.02E−3
-        str = str.replace('−', '-')
+        var str = s.replace('−', '-')
         if (str.endsWith("E") || str.endsWith("E-")) str = str.substringBefore("E")
         return str.toDoubleOrNull() ?: throw Err("Syntax error")
     }
@@ -299,13 +323,15 @@ class Calc {
         val right = if (k < 0) listOf("0") else tokens.subList(k + 1, tokens.size)
         if (left.isEmpty() || right.isEmpty()) throw Err("Write both sides of =")
         if ("x" !in tokens) throw Err("Use x for the unknown")
-        val l = closed(left); val r = closed(right)
-        fun f(x: Double) = valueAt(l, x) - valueAt(r, x)
+        val lf = compile(left); val rf = compile(right)
+        fun lv(x: Double) = safe(lf, x)
+        fun rv(x: Double) = safe(rf, x)
+        fun f(x: Double) = lv(x) - rv(x)
         val found = ArrayList<Double>()
         fun add(x: Double) {
             val v = f(x)
             if (!v.isFinite()) return
-            val scale = max(1.0, abs(valueAt(l, x)) + abs(valueAt(r, x)))
+            val scale = max(1.0, abs(lv(x)) + abs(rv(x)))
             if (abs(v) > 1e-7 * scale) return
             val nice = Calc.tidy(x)
             if (found.none { abs(it - nice) <= 1e-7 * max(1.0, abs(nice)) }) found.add(nice)

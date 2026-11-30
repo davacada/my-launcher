@@ -22,7 +22,10 @@ class GraphView(c: Context, private val t: Theme, private val calc: Calc) : View
     private val sp = resources.displayMetrics.scaledDensity
 
     /** The functions as token lists (empty = unused). */
-    var funcs: List<List<String>> = emptyList(); set(v) { field = v.map { calc.closed(it) }; marks = null; invalidate() }
+    var funcs: List<List<String>> = emptyList()
+        set(v) { if (v != field) { field = v; compiled = v.map { calc.compileOrNull(it) }; marks = null; invalidate() } }
+    private var compiled: List<Calc.F?> = emptyList()
+    private fun at(k: Int, x: Double): Double = compiled.getOrNull(k)?.let { calc.safe(it, x) } ?: Double.NaN
     var active = 0; set(v) { field = v; invalidate() }
 
     // the view: centre and pixels per unit
@@ -118,13 +121,13 @@ class GraphView(c: Context, private val t: Theme, private val calc: Calc) : View
         cv.drawLine(sx(0.0), 0f, sx(0.0), height.toFloat(), axis)
 
         // curves
-        for ((k, f) in funcs.withIndex()) {
-            if (f.isEmpty() || f.all { it == ")" }) continue
+        for (k in compiled.indices) {
+            if (compiled[k] == null) continue
             curve.color = t.curves[k % t.curves.size]; curve.strokeWidth = (if (k == active) 3f else 2.2f) * d
             val path = Path(); var pen = false; var lastY = 0f
             var px = 0f
             while (px <= width) {
-                val y = calc.valueAt(f, wx(px))
+                val y = at(k, wx(px))
                 if (y.isFinite()) {
                     val py = sy(y)
                     // a jump across the whole screen is a pole (tan, 1/x): lift the pen
@@ -147,9 +150,8 @@ class GraphView(c: Context, private val t: Theme, private val calc: Calc) : View
 
         // trace
         traceX?.let { tx ->
-            val f = funcs.getOrNull(active) ?: return@let
-            if (f.isEmpty()) return@let
-            val y = calc.valueAt(f, tx)
+            if (compiled.getOrNull(active) == null) return@let
+            val y = at(active, tx)
             val x0 = sx(tx)
             axis.color = mid; axis.strokeWidth = d
             cv.drawLine(x0, 0f, x0, height.toFloat(), axis)
@@ -193,16 +195,16 @@ class GraphView(c: Context, private val t: Theme, private val calc: Calc) : View
                 if (out.size > 40) return
             }
         }
-        val live = funcs.withIndex().filter { it.value.isNotEmpty() && !it.value.all { s -> s == ")" } }
-        for ((k, f) in live) {
-            scan({ calc.valueAt(f, it) }, "zero", { 0.0 })
+        val live = compiled.indices.filter { compiled[it] != null }
+        for (k in live) {
+            scan({ at(k, it) }, "Zero", { 0.0 })
             // turning points: where the slope changes sign
             val e = 1e-5 * max(1.0, (hi - lo))
-            scan({ (calc.valueAt(f, it + e) - calc.valueAt(f, it - e)) }, if (k == active) "turn" else "turn", { calc.valueAt(f, it) })
+            scan({ at(k, it + e) - at(k, it - e) }, "Turn", { at(k, it) })
         }
         if (live.size >= 2) {
-            val (f, g) = live[0].value to live[1].value
-            scan({ calc.valueAt(f, it) - calc.valueAt(g, it) }, "cross", { calc.valueAt(f, it) })
+            val (f, g) = live[0] to live[1]
+            scan({ at(f, it) - at(g, it) }, "Cross", { at(f, it) })
         }
         return out.filter { it.second.isFinite() }
     }
