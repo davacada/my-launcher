@@ -84,7 +84,7 @@ object Places {
     fun arm(c: Context, done: ((String?) -> Unit)? = null) {
         val client = LocationServices.getGeofencingClient(c)
         client.removeGeofences(fencePi(c))
-        watch(c)
+        watch(c); schedule(c)
         if (!enabled(c)) { done?.invoke(null); return }
         if (!hasLocation(c) || !hasBackground(c)) { done?.invoke("Location “Allow all the time” is needed"); return }
         val places = load(c).filter { it.found }
@@ -123,6 +123,31 @@ object Places {
         val req = com.google.android.gms.location.LocationRequest.Builder(prefs(c).getInt("watchPriority", com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY), 3 * 60_000L)
             .setMinUpdateIntervalMillis(60_000L).setMaxUpdateDelayMillis(5 * 60_000L).build()
         try { fused.requestLocationUpdates(req, watchPi(c)).addOnCompleteListener { t -> android.util.Log.i("LetraWatch", "watching: ${t.isSuccessful} ${t.exception?.message ?: ""}") } } catch (e: SecurityException) {}
+    }
+
+    /**
+     * Every 15 minutes (kept across restarts): ask for the location once and check the places, and register the
+     * watcher again in case Google Play services was restarted and forgot it.
+     */
+    fun schedule(c: Context) {
+        val js = c.getSystemService(android.app.job.JobScheduler::class.java)
+        if (!enabled(c)) { js.cancel(JOB_ID); return }
+        val job = android.app.job.JobInfo.Builder(JOB_ID, android.content.ComponentName(c, CheckJob::class.java))
+            .setPeriodic(15 * 60_000L).setPersisted(true).build()
+        try { js.schedule(job) } catch (e: Exception) {}
+    }
+    const val JOB_ID = 4201
+
+    @SuppressLint("MissingPermission")
+    fun checkNow(c: Context, done: () -> Unit) {
+        if (!enabled(c) || !hasLocation(c) || !hasBackground(c)) { done(); return }
+        watch(c)
+        try {
+            LocationServices.getFusedLocationProviderClient(c)
+                .getCurrentLocation(prefs(c).getInt("watchPriority", com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY), null)
+                .addOnSuccessListener { loc -> if (loc != null) onLocation(c, loc); done() }
+                .addOnFailureListener { done() }
+        } catch (e: SecurityException) { done() }
     }
 
     /** True when Android won't put Letra to sleep (needed on phones that are strict about background apps). */
@@ -334,6 +359,12 @@ class FenceReceiver : BroadcastReceiver() {
             }
         }
     }
+}
+
+/** The 15-minute check. */
+class CheckJob : android.app.job.JobService() {
+    override fun onStartJob(p: android.app.job.JobParameters): Boolean { Places.checkNow(this) { jobFinished(p, false) }; return true }
+    override fun onStopJob(p: android.app.job.JobParameters) = true
 }
 
 /** Low-power location updates from the backup watcher. */

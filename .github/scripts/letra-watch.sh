@@ -24,10 +24,12 @@ adb shell pidof $P || echo "letra not running"
 adb shell run-as $P cat shared_prefs/work_places.xml | head -5
 adb shell dumpsys location | grep -iA3 letra | head -20
 echo "--- walking in to work"
-for k in $(seq 1 16); do adb emu geo fix 15.3972 46.2177 >/dev/null; sleep 15; done
+for k in $(seq 1 12); do adb emu geo fix 15.3972 46.2177 >/dev/null; sleep 15; done
+adb shell cmd jobscheduler run -f com.davacada.letra 4201; sleep 20; adb emu geo fix 15.3972 46.2177; sleep 70; adb shell cmd jobscheduler run -f com.davacada.letra 4201; sleep 20
 adb shell dumpsys notification --noredact | grep -E "android.title=|android.text=" | grep -iE "work" | head -5
 echo "--- leaving"
-for k in $(seq 1 16); do adb emu geo fix 15.43 46.24 >/dev/null; sleep 15; done
+for k in $(seq 1 6); do adb emu geo fix 15.43 46.24 >/dev/null; sleep 15; done
+adb shell cmd jobscheduler run -f com.davacada.letra 4201; sleep 20
 adb shell dumpsys notification --noredact | grep -E "android.title=|android.text=" | grep -iE "work" | head -5
 adb shell run-as $P cat shared_prefs/work_watch.xml
 adb logcat -d | grep -iE "FATAL|AndroidRuntime|LetraWatch|Geofenc" | head -40
