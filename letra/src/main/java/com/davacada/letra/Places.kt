@@ -120,7 +120,7 @@ object Places {
         val fused = LocationServices.getFusedLocationProviderClient(c)
         fused.removeLocationUpdates(watchPi(c))
         if (!enabled(c) || !hasLocation(c) || !hasBackground(c)) return
-        val req = com.google.android.gms.location.LocationRequest.Builder(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, 3 * 60_000L)
+        val req = com.google.android.gms.location.LocationRequest.Builder(prefs(c).getInt("watchPriority", com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY), 3 * 60_000L)
             .setMinUpdateIntervalMillis(60_000L).setMaxUpdateDelayMillis(5 * 60_000L).build()
         try { fused.requestLocationUpdates(req, watchPi(c)).addOnCompleteListener { t -> android.util.Log.i("LetraWatch", "watching: ${t.isSuccessful} ${t.exception?.message ?: ""}") } } catch (e: SecurityException) {}
     }

@@ -10,6 +10,7 @@ adb shell "run-as $P sh -c 'mkdir -p shared_prefs; cat > shared_prefs/work_place
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
     <boolean name="on" value="true" />
+    <int name="watchPriority" value="100" />
     <string name="places">[{&quot;n&quot;:&quot;Work&quot;,&quot;a&quot;:&quot;Mestni trg 5b, Šentjur&quot;,&quot;w&quot;:true,&quot;lat&quot;:46.2177,&quot;lng&quot;:15.3972},{&quot;n&quot;:&quot;Home&quot;,&quot;a&quot;:&quot;Home&quot;,&quot;w&quot;:false,&quot;lat&quot;:46.3,&quot;lng&quot;:15.5}]</string>
 </map>
 XML
