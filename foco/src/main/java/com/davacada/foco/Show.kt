@@ -5,6 +5,9 @@ import android.content.SharedPreferences
 /** A cue the user keeps on the phone: its step number in the main playback and a name. */
 class Cue(var step: Int, var name: String)
 
+/** A group of channels, named on the phone. */
+class Group(var name: String, val channels: MutableList<Int>)
+
 /** What Foco remembers between uses: the console, the theme, the macro numbers, cue names and saved positions. */
 class Show(private val p: SharedPreferences) {
     var host = p.getString("host", "") ?: ""
@@ -16,7 +19,14 @@ class Show(private val p: SharedPreferences) {
     var macroUpdate = p.getInt("mUpd", 902)
     var macroGroup = p.getInt("mGrp", 903)
     var macroClear = p.getInt("mClr", 904)
-    var beamPage = p.getInt("beamPage", 3)
+    var beamPage = p.getInt("beamPage2", 5)
+    /** How many of the console's 5 direct-select pages hold channels (40 each): 5 → channels 1–200. */
+    var channelPages = p.getInt("chPages", 5)
+    val maxChannel get() = channelPages * 40
+    val channelNames = HashMap<Int, String>()
+    val groups = ArrayList<Group>()
+    /** Names given to master faders on the phone, by "page:master". */
+    val masterNames = HashMap<String, String>()
     var masterPage = p.getInt("mPage", 1)
     var selectPage = p.getInt("sPage", 1)
     var tab = p.getString("tab", "cues") ?: "cues"
@@ -33,14 +43,24 @@ class Show(private val p: SharedPreferences) {
             if (i < 8) s.split(',').let { if (it.size == 2) spots[i] = (it[0].toFloatOrNull() ?: 0.5f) to (it[1].toFloatOrNull() ?: 0.5f) }
         }
         cues.sortBy { it.step }
+        p.getString("chNames", null)?.lines()?.forEach { l -> val t = l.split('\t'); t.getOrNull(0)?.toIntOrNull()?.let { n -> t.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { channelNames[n] = it } } }
+        p.getString("groups", null)?.lines()?.forEach { l ->
+            val t = l.split('\t'); if (t.size == 2) groups.add(Group(t[0], t[1].split(',').mapNotNull { it.toIntOrNull() }.toMutableList()))
+        }
+        p.getString("mNames", null)?.lines()?.forEach { l -> val t = l.split('\t'); if (t.size == 2 && t[1].isNotBlank()) masterNames[t[0]] = t[1] }
     }
+
+    private fun clean(s: String) = s.replace('\t', ' ').replace('\n', ' ')
 
     fun save() {
         p.edit()
             .putString("host", host).putInt("sendPort", sendPort).putInt("listenPort", listenPort)
             .putString("theme", theme).putInt("masters", masters)
             .putInt("mRec", macroRecord).putInt("mUpd", macroUpdate).putInt("mGrp", macroGroup).putInt("mClr", macroClear)
-            .putInt("beamPage", beamPage).putInt("mPage", masterPage).putInt("sPage", selectPage).putString("tab", tab)
+            .putInt("beamPage2", beamPage).putInt("chPages", channelPages)
+            .putString("chNames", channelNames.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}\t${clean(it.value)}" })
+            .putString("groups", groups.joinToString("\n") { "${clean(it.name)}\t${it.channels.joinToString(",")}" })
+            .putString("mNames", masterNames.entries.joinToString("\n") { "${it.key}\t${clean(it.value)}" }).putInt("mPage", masterPage).putInt("sPage", selectPage).putString("tab", tab)
             .putFloat("fade", fadeTime ?: -1f)
             .putString("cues", cues.joinToString("\n") { "${it.step}\t${it.name.replace('\t', ' ').replace('\n', ' ')}" })
             .putString("spots", spots.joinToString(";") { it?.let { (a, b) -> "$a,$b" } ?: "" })

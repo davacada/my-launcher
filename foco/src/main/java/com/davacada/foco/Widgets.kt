@@ -134,6 +134,10 @@ class Key(c: Context, var label: String, var sub: String? = null, var role: Role
     var swatch: Int? = null     // a colour chip
     private var down = false
     private var longFired = false
+    /** Inside a scrolling list: wait this long before "down", so a swipe across the key doesn't press it. */
+    var pressDelay = 0L
+    private var downSent = false
+    private val sendDown = Runnable { if (down && !downSent) { downSent = true; onDown?.invoke() } }
     private val r = RectF()
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
     private val longRun = Runnable { if (down && onLong != null) { longFired = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); onLong?.invoke() } }
@@ -182,16 +186,20 @@ class Key(c: Context, var label: String, var sub: String? = null, var role: Role
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                down = true; longFired = false; invalidate()
-                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                onDown?.invoke()
+                down = true; longFired = false; downSent = false; invalidate()
+                if (pressDelay <= 0) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); downSent = true; onDown?.invoke() }
+                else postDelayed({ if (down) { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); sendDown.run() } }, pressDelay)
                 if (onLong != null) postDelayed(longRun, 550)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (!down) return true
-                down = false; invalidate(); removeCallbacks(longRun)
-                onUp?.invoke()
-                if (e.actionMasked == MotionEvent.ACTION_UP && !longFired) { onTap?.invoke(); performClick() }
+                val up = e.actionMasked == MotionEvent.ACTION_UP
+                removeCallbacks(longRun)
+                // a quick tap inside a list: press it now, then let go
+                if (up && !downSent && pressDelay > 0) { downSent = true; onDown?.invoke() }
+                down = false; invalidate()
+                if (downSent) onUp?.invoke()
+                if (up && !longFired) { onTap?.invoke(); performClick() }
             }
         }
         return true
@@ -201,7 +209,7 @@ class Key(c: Context, var label: String, var sub: String? = null, var role: Role
 }
 
 /** A fader. Drags move it relative to where you touched, so touching it never jumps the level. */
-class Fader(c: Context, private val vertical: Boolean = true) : View(c) {
+class Fader(c: Context, private val vertical: Boolean = true, private val slim: Boolean = false) : View(c) {
     var value = 0f; set(v) { field = v.coerceIn(0f, 1f); invalidate() }
     var onChange: ((Float) -> Unit)? = null
     var showValue = true
@@ -217,7 +225,7 @@ class Fader(c: Context, private val vertical: Boolean = true) : View(c) {
         val t = Look.t; val d = Look.d
         val m = 8 * d
         if (vertical) {
-            val w = min(width - 2 * m, 46 * d)
+            val w = min(width - 2 * m, (if (slim) 30 else 46) * d)
             r.set(width / 2f - w / 2, m, width / 2f + w / 2, height - m)
         } else {
             val h = min(height - 2 * m, 46 * d)
@@ -235,7 +243,7 @@ class Fader(c: Context, private val vertical: Boolean = true) : View(c) {
         if (value > 0.001f) { fill.inset(3 * d, 3 * d); cv.drawRoundRect(fill, rad, rad, p) }
         p.clearShadowLayer()
         // the cap
-        if (vertical) cap.set(r.left - 4 * d, r.bottom - pos - capLen, r.right + 4 * d, r.bottom - pos)
+        if (vertical) cap.set(r.left - (if (slim) 7 else 4) * d, r.bottom - pos - capLen, r.right + (if (slim) 7 else 4) * d, r.bottom - pos)
         else cap.set(r.left + pos, r.top - 4 * d, r.left + pos + capLen, r.bottom + 4 * d)
         Paintwork.surface(cv, cap, t.key, false, false, min(t.radius * d, 12 * d))
         p.color = t.sub; p.strokeWidth = 2 * d
@@ -243,19 +251,37 @@ class Fader(c: Context, private val vertical: Boolean = true) : View(c) {
         else cv.drawLine(cap.centerX(), cap.top + 10 * d, cap.centerX(), cap.bottom - 10 * d, p)
     }
 
+    private var dragging = false
+    private var downX = 0f; private var downY = 0f
+    private val slop = android.view.ViewConfiguration.get(c).scaledTouchSlop
+
+    /**
+     * Only a drag along the fader moves it. A sideways swipe is left to the page,
+     * so the row of masters can scroll without nudging a level.
+     */
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val pos = if (vertical) e.y else e.x
         val travel = ((if (vertical) height else width) - 16 * Look.d - capLen).coerceAtLeast(1f)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); startV = value; start = pos }
+            MotionEvent.ACTION_DOWN -> { dragging = false; downX = e.x; downY = e.y }
             MotionEvent.ACTION_MOVE -> {
+                if (!dragging) {
+                    val dx = kotlin.math.abs(e.x - downX); val dy = kotlin.math.abs(e.y - downY)
+                    val along = if (vertical) dy else dx; val across = if (vertical) dx else dy
+                    if (along > slop && along > across * 1.2f) {
+                        dragging = true; parent?.requestDisallowInterceptTouchEvent(true)
+                        startV = value; start = pos
+                    }
+                    return true
+                }
                 val nv = (startV + (if (vertical) start - pos else pos - start) / travel).coerceIn(0f, 1f)
                 if (nv != value) {
                     if ((nv == 0f || nv == 1f) && value != nv) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     value = nv; onChange?.invoke(nv)
                 }
             }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
         }
         return true
     }

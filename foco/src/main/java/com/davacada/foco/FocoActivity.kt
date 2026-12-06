@@ -48,7 +48,6 @@ class FocoActivity : Activity() {
     private val masterLevel = HashMap<Int, Float>()
     private val masterLabel = HashMap<Int, String>()
     private val masterPageLabel = HashMap<Int, String>()
-    private val selectLabel = HashMap<Int, String>()
     private val selectPageLabel = HashMap<Int, String>()
     private val faderViews = HashMap<Int, Fader>()
     private val faderText = HashMap<Int, TextView>()
@@ -232,7 +231,9 @@ class FocoActivity : Activity() {
             addr.startsWith("/masters/page/label/") && n != null && s != null -> { masterPageLabel[n] = s; relabel = true }
             addr.startsWith("/masters/label/") && n != null && s != null -> { masterLabel[n] = s; relabel = true }
             addr.startsWith("/directselects/page/label/") && n != null && s != null -> { selectPageLabel[n] = s; relabel = true }
-            addr.startsWith("/directselects/label/") && n != null && s != null -> { selectLabel[n] = s; relabel = true }
+            addr.startsWith("/directselects/label/") && n != null && s != null -> {
+                consoleLabels.getOrPut(if (consolePage > 0) consolePage else show.selectPage) { HashMap() }[n] = s; relabel = true
+            }
         }
     }
 
@@ -257,27 +258,45 @@ class FocoActivity : Activity() {
         val strips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val n = show.masters
         val sw = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 24
-        val stripW = if (n * 80 <= sw) (sw / n).toInt() else 80
+        val stripW = if (n * 66 <= sw) (sw / n).toInt() else 66
         for (x in 1..n) {
             val s = col().apply { gravity = Gravity.CENTER_HORIZONTAL }
-            s.addView(text(masterLabel[x]?.takeIf { it.isNotBlank() } ?: "M$x", 13f, t.ink, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(top = 6))
+            // the name: tap to rename it on the phone
+            val name = text(masterName(page, x), 12.5f, t.ink, true).apply {
+                gravity = Gravity.CENTER; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f)
+                setPadding(dp(2), dp(4), dp(2), dp(4)); contentDescription = "Rename master $x"
+                background = GradientDrawable().apply { cornerRadius = dpf(10f); setColor(Look.alpha(t.track, if (t.dark) 0.8f else 0.7f)) }
+                setOnClickListener { renameMaster(page, x) }
+            }
+            s.addView(name, LinearLayout.LayoutParams(-1, dp(40)).apply { setMargins(dp(3), dp(6), dp(3), 0) })
             val pct = text("${((masterLevel[x] ?: 0f) * 100).toInt()}%", 12f, t.sub).apply { gravity = Gravity.CENTER }
-            s.addView(pct, lp(top = 3)); faderText[x] = pct
-            val fd = Fader(this).apply {
+            s.addView(pct, lp(top = 4)); faderText[x] = pct
+            val fd = Fader(this, slim = true).apply {
                 value = masterLevel[x] ?: 0f
                 contentDescription = "Master $x"
                 onChange = { lv -> masterLevel[x] = lv; pct.text = "${(lv * 100).toInt()}%"; congo.masterLevel(x, lv) }
             }
             faderViews[x] = fd
             s.addView(fd, LinearLayout.LayoutParams(-1, 0, 1f))
-            s.addView(key("Flash", size = 13f).apply { onDown = { congo.masterFlash(x, true) }; onUp = { congo.masterFlash(x, false) } }, lp(h = dp(54)))
-            s.addView(key("Go", size = 13f, role = Key.Role.QUIET).apply { onDown = { congo.masterKey(x, true) }; onUp = { congo.masterKey(x, false) }
-                onLong = { askNumber("Master $x: go to step", 1) { st -> congo.masterGoto(x, st) } } }, lp(h = dp(50)))
+            s.addView(key("Flash", size = 12f).apply { pressDelay = 90; onDown = { congo.masterFlash(x, true) }; onUp = { congo.masterFlash(x, false) } }, lp(h = dp(50)))
+            s.addView(key("Go", size = 12f, role = Key.Role.QUIET).apply { pressDelay = 90; onDown = { congo.masterKey(x, true) }; onUp = { congo.masterKey(x, false) }
+                onLong = { askNumber("Master $x: go to step", 1) { st -> congo.masterGoto(x, st) } } }, lp(h = dp(46)))
+            s.addView(text("$x", 11f, t.sub).apply { gravity = Gravity.CENTER }, lp(top = 2))
             strips.addView(s, LinearLayout.LayoutParams(dp(stripW), -1))
         }
         val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(strips, FrameLayout.LayoutParams(-2, -1)) }
         v.addView(hs, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
         return v
+    }
+
+    private fun masterName(page: Int, x: Int) =
+        show.masterNames["$page:$x"] ?: masterLabel[x]?.takeIf { it.isNotBlank() } ?: "Master $x"
+
+    private fun renameMaster(page: Int, x: Int) {
+        askName("Name master $x", show.masterNames["$page:$x"] ?: masterLabel[x] ?: "", masterLabel[x]?.takeIf { it.isNotBlank() }?.let { "Use the console's name" }) { nm ->
+            if (nm == null || nm.isBlank()) show.masterNames.remove("$page:$x") else show.masterNames["$page:$x"] = nm.trim()
+            show.save(); showTab()
+        }
     }
 
     private fun setMasterPage(p: Int) {
@@ -390,37 +409,191 @@ class FocoActivity : Activity() {
     private fun selectTab(): View {
         val t = Look.t
         val v = col().apply { setPadding(dp(12), dp(2), dp(12), dp(6)) }
+        chKeys.clear()
+        val page = show.selectPage.coerceIn(1, 5)
+        // banks of 40 channels (direct-select pages set to channels), then any other direct-select pages
         val pages = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (p in 1..5) pages.addView(key("$p", selectPageLabel[p]?.takeIf { it.isNotBlank() } ?: listOf("", "Channels", "Groups", "Palettes", "Presets", "Effects")[p], size = 17f).apply {
-            on = show.selectPage == p; onTap = { show.selectPage = p; congo.selectPage(p); congo.refresh(); showTab() }
-        }, LinearLayout.LayoutParams(0, dp(62), 1f))
+        for (p in 1..5) {
+            val isCh = p <= show.channelPages
+            val lab = if (isCh) "${(p - 1) * 40 + 1}–${p * 40}" else "Keys"
+            val sub = if (isCh) selected.count { (it - 1) / 40 + 1 == p }.takeIf { it > 0 }?.let { "$it selected" } ?: "channels"
+                else selectPageLabel[p]?.takeIf { it.isNotBlank() } ?: "page $p"
+            pages.addView(key(lab, sub, size = if (isCh) 14f else 15f).apply {
+                on = page == p
+                onTap = { show.selectPage = p; if (!isCh) { congo.selectPage(p); consolePage = p; congo.refresh() }; showTab() }
+            }, LinearLayout.LayoutParams(0, dp(60), 1f))
+        }
         v.addView(pages, lp())
 
+        // groups made on the phone: tap to select, hold to edit
+        val gRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        gRow.addView(key("＋ Group", if (selected.isEmpty()) "pick channels" else "${selected.size} channels", role = if (selected.isEmpty()) Key.Role.QUIET else Key.Role.ACCENT, size = 13f).apply {
+            onTap = { newGroup() }
+        }, LinearLayout.LayoutParams(dp(110), dp(54)))
+        for (g in show.groups) {
+            val same = selected.isNotEmpty() && selected == g.channels.toSet()
+            gRow.addView(key(g.name.ifBlank { "Group" }, "${g.channels.size} ch", size = 13f).apply {
+                on = same; pressDelay = 60
+                onTap = { selectChannels(g.channels) }
+                onLong = { editGroup(g) }
+            }, LinearLayout.LayoutParams(dp(maxOf(96, 30 + g.name.length * 8).coerceAtMost(180)), dp(54)))
+        }
+        v.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(gRow) }, lp(top = 2))
+
+        // the 40 keys of this page
         val grid = col()
         val cols = if (sideways) 8 else 4
+        val isCh = page <= show.channelPages
         for (r in 0 until 40 / cols) {
             val rw = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (c in 1..cols) {
                 val k = r * cols + c
-                val label = selectLabel[k]?.takeIf { it.isNotBlank() }
-                rw.addView(key(label ?: "$k", if (label != null) "$k" else null, size = if (label != null) 14f else 17f).apply {
-                    contentDescription = "Direct select $k"
-                    onDown = { congo.selectKey(k, true) }; onUp = { congo.selectKey(k, false) }
-                }, LinearLayout.LayoutParams(0, dp(64), 1f))
+                val kv = if (isCh) {
+                    val n = (page - 1) * 40 + k
+                    val nm = channelName(n)
+                    key(nm ?: "$n", if (nm != null) "$n" else null, size = if (nm != null) 13.5f else 17f).apply {
+                        contentDescription = "Channel $n"; on = n in selected; pressDelay = 60
+                        onTap = { toggleChannel(n) }
+                        onLong = { renameChannel(n) }
+                    }.also { chKeys[n] = it }
+                } else {
+                    val label = consoleLabels[page]?.get(k)?.takeIf { it.isNotBlank() }
+                    key(label ?: "$k", if (label != null) "$k" else null, size = if (label != null) 14f else 17f).apply {
+                        contentDescription = "Direct select $k"; pressDelay = 60
+                        onDown = { if (consolePage != page) { congo.selectPage(page); consolePage = page }; congo.selectKey(k, true) }
+                        onUp = { congo.selectKey(k, false) }
+                    }
+                }
+                rw.addView(kv, LinearLayout.LayoutParams(0, dp(62), 1f))
             }
             grid.addView(rw, lp())
         }
-        // the keys, and beside them a tall level fader for whatever is selected
         val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         body.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(grid) }, LinearLayout.LayoutParams(0, -1, 1f))
-        body.addView(levelColumn(), LinearLayout.LayoutParams(dp(78), -1).apply { marginStart = dp(4) })
-        v.addView(body, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
+        body.addView(levelColumn(), LinearLayout.LayoutParams(dp(74), -1).apply { marginStart = dp(4) })
+        v.addView(body, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(2) })
 
-        v.addView(row(
-            key("Record group", size = 14f, role = Key.Role.ACCENT).apply { onTap = { confirmMacro("Record group", "Record the selected lights as a group (Congo macro ${show.macroGroup})?", show.macroGroup) } } to 1.4f,
-            key("Clear", size = 14f).apply { onTap = { congo.macro(show.macroClear) } } to 1f,
-            h = 58), lp(top = 4))
+        // what's selected, and clearing it
+        val foot = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        selText = text("", 13.5f, t.ink, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8), 0, dp(6), 0) }
+        foot.addView(selText, LinearLayout.LayoutParams(0, -2, 1f))
+        foot.addView(key("Clear", size = 14f).apply { onTap = { clearSelection() } }, LinearLayout.LayoutParams(dp(104), dp(56)))
+        v.addView(foot, lp(top = 4))
+        saySelection()
         return v
+    }
+
+    // ---- channel selection, kept on the phone and mirrored on the console
+
+    private val selected = LinkedHashSet<Int>()
+    private val chKeys = HashMap<Int, Key>()
+    private var selText: TextView? = null
+    /** The direct-select page the console is showing (0 = don't know). */
+    private var consolePage = 0
+    private val consoleLabels = HashMap<Int, HashMap<Int, String>>()
+
+    private fun channelName(n: Int): String? = show.channelNames[n]
+        ?: consoleLabels[(n - 1) / 40 + 1]?.get((n - 1) % 40 + 1)?.takeIf { it.isNotBlank() && it != "$n" }
+
+    /** Press channel n's direct select on the console (turning to its page first). */
+    private fun pressChannel(n: Int) {
+        val pg = (n - 1) / 40 + 1; val k = (n - 1) % 40 + 1
+        if (consolePage != pg) { congo.selectPage(pg); consolePage = pg }
+        congo.selectKey(k, true); congo.selectKey(k, false)
+    }
+
+    private fun toggleChannel(n: Int) {
+        if (n in selected) { selected.remove(n); resync() }   // the console can only clear, so clear and pick the rest again
+        else { selected.add(n); pressChannel(n) }
+        chKeys[n]?.on = n in selected
+        sayGroupsAndBanks()
+    }
+
+    private fun resync() {
+        congo.macro(show.macroClear)
+        for (c in selected) pressChannel(c)
+    }
+
+    private fun selectChannels(list: List<Int>) {
+        selected.clear(); selected.addAll(list.filter { it in 1..show.maxChannel }); resync(); showTab()
+    }
+
+    private fun clearSelection() { selected.clear(); congo.macro(show.macroClear); showTab() }
+
+    private fun sayGroupsAndBanks() { root.removeCallbacks(rebuildSelect); root.postDelayed(rebuildSelect, 500); saySelection() }
+    private val rebuildSelect = Runnable { if (show.tab == "select") { val sv = findScroll(); val y = sv?.scrollY ?: 0; showTab(); findScroll()?.post { findScroll()?.scrollTo(0, y) } } }
+    private fun findScroll(): ScrollView? {
+        fun walk(v: View): ScrollView? { if (v is ScrollView) return v; if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))?.let { return it }; return null }
+        return walk(content)
+    }
+
+    private fun saySelection() {
+        selText?.text = if (selected.isEmpty()) "Tap channels to select them — they stay selected until you clear them."
+            else "${selected.size} selected:  " + ranges(selected.sorted())
+        selText?.setTextColor(if (selected.isEmpty()) Look.t.sub else Look.t.ink)
+    }
+
+    /** 1,2,3,4,7 → "1–4, 7" */
+    private fun ranges(l: List<Int>): String {
+        val out = ArrayList<String>(); var i = 0
+        while (i < l.size) { var j = i; while (j + 1 < l.size && l[j + 1] == l[j] + 1) j++; out.add(if (j > i) "${l[i]}–${l[j]}" else "${l[i]}"); i = j + 1 }
+        return out.joinToString(", ")
+    }
+
+    private fun renameChannel(n: Int) {
+        askName("Name channel $n", show.channelNames[n] ?: "", if (show.channelNames.containsKey(n)) "Remove name" else null) { nm ->
+            if (nm == null || nm.isBlank()) show.channelNames.remove(n) else show.channelNames[n] = nm.trim()
+            show.save(); rebuildSelect.run()
+        }
+    }
+
+    private fun newGroup() {
+        if (selected.isEmpty()) { toast("Select the channels first, then make the group."); return }
+        val box = col().apply { setPadding(dp(22), dp(8), dp(22), 0) }
+        val name = EditText(this).apply { hint = "Name (e.g. Front wash)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        box.addView(name)
+        dialog().setTitle("New group").setMessage("Channels " + ranges(selected.sorted())).setView(box)
+            .setPositiveButton("Save") { _, _ -> addGroup(name.text.toString(), false) }
+            .setNeutralButton("Save + record on Congo") { _, _ -> addGroup(name.text.toString(), true) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun addGroup(name: String, record: Boolean) {
+        show.groups.add(Group(name.trim().ifBlank { "Group ${show.groups.size + 1}" }, selected.sorted().toMutableList()))
+        show.save()
+        if (record) congo.macro(show.macroGroup)
+        showTab()
+    }
+
+    private fun editGroup(g: Group) {
+        val box = col().apply { setPadding(dp(22), dp(8), dp(22), 0) }
+        val name = EditText(this).apply { setText(g.name); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        box.addView(name)
+        dialog().setTitle("Group").setMessage("Channels " + ranges(g.channels.sorted()))
+            .setView(box)
+            .setPositiveButton("Save name") { _, _ -> g.name = name.text.toString().trim().ifBlank { g.name }; show.save(); showTab() }
+            .setNeutralButton("More…") { _, _ ->
+                val opts = arrayOf("Use the current selection (${selected.size} channels)", "Record it on the Congo (macro ${show.macroGroup})", "Delete the group")
+                dialog().setTitle(g.name).setItems(opts) { _, i ->
+                    when (i) {
+                        0 -> if (selected.isNotEmpty()) { g.channels.clear(); g.channels.addAll(selected.sorted()); show.save(); showTab() }
+                        1 -> { selectChannels(g.channels); congo.macro(show.macroGroup) }
+                        2 -> { show.groups.remove(g); show.save(); showTab() }
+                    }
+                }.show()
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
+
+    /** A name to type; [clearLabel] adds a button that clears it (calls back with null). */
+    private fun askName(title: String, start: String, clearLabel: String?, done: (String?) -> Unit) {
+        val e = EditText(this).apply { setText(start); hint = "Name"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; setSelection(start.length) }
+        val box = FrameLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(e) }
+        val d = dialog().setTitle(title).setView(box).setPositiveButton("Save") { _, _ -> done(e.text.toString()) }.setNegativeButton("Cancel", null)
+        if (clearLabel != null) d.setNeutralButton(clearLabel) { _, _ -> done(null) }
+        d.show(); e.requestFocus()
     }
 
     /** Full on top, the level fader standing up, Out at the bottom, and the level as a number. */
@@ -523,7 +696,8 @@ class FocoActivity : Activity() {
         controls.addView(row(
             key("Fine", size = 14f).apply { on = fine; onTap = { fine = !fine; on = fine; pad.fine = fine } } to 1f,
             key("Centre", size = 14f).apply { onTap = { pan = 0.5f; tilt = 0.5f; pad.set(0.5f, 0.5f); congo.panTilt(0.5f, 0.5f) } } to 1f,
-            key("Beam", "page ${show.beamPage}", size = 14f).apply { onTap = { show.selectPage = show.beamPage; congo.selectPage(show.beamPage); show.tab = "select"; build() } } to 1f,
+            (if (show.beamPage > show.channelPages) key("Beam", "page ${show.beamPage}", size = 14f).apply { onTap = { show.selectPage = show.beamPage; congo.selectPage(show.beamPage); consolePage = show.beamPage; show.tab = "select"; build() } }
+             else key("Channels", if (selected.isEmpty()) "select" else "${selected.size} selected", size = 14f).apply { onTap = { show.tab = "select"; build() } }) to 1f,
             key("Tap", if (bpm > 0) "$bpm BPM" else "tempo", size = 14f).apply { onTap = { tapTempo(this) } } to 1f,
             h = 60), lp())
         // eight spots: tap to go there, hold to store where the head points now
@@ -613,6 +787,12 @@ class FocoActivity : Activity() {
         for (n in listOf(4, 6, 10, 20)) mr.addView(key("$n", size = 16f).apply { on = show.masters == n; onTap = { show.masters = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
         v.addView(mr, lp(top = 6))
 
+        section("Channels on the Select tab")
+        note("Foco picks channels with the console's direct selects: 40 per page. On the Congo, set direct-select pages 1… to the type Channels, each on the next bank (page 1 = 1–40, page 2 = 41–80 …). Pages you don't use for channels stay free for palettes and presets.")
+        val cr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (n in 1..5) cr.addView(key("${n * 40}", "$n page" + if (n > 1) "s" else "", size = 15f).apply { on = show.channelPages == n; onTap = { saveSettings(); show.channelPages = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
+        v.addView(cr, lp(top = 6))
+
         section("Record, update and groups")
         note("Congo's OSC can't press Record itself, so Foco runs a macro for each. Record these macros once on the desk (Macro › Learn): " +
             "Record = record the live look as the next step · Update = update the live step · Record group = record the selection as the next group · Clear = clear the selection.")
@@ -621,7 +801,7 @@ class FocoActivity : Activity() {
         val mGrp = field("Record group macro", show.macroGroup.toString(), true)
         val mClr = field("Clear selection macro", show.macroClear.toString(), true)
         val beam = field("Beam palettes page", show.beamPage.toString(), true)
-        note("The Move tab's Beam key opens this direct-select page — put gobo, zoom, focus and prism palettes there.")
+        note("If it's a page not used for channels, the Move tab gets a Beam key that opens it — put gobo, zoom, focus and prism palettes there.")
 
         section("Theme")
         val themes = col()
@@ -693,8 +873,12 @@ class FocoActivity : Activity() {
         listOf(1 to "Preset · house to half", 2 to "Opening wash", 3 to "Verse – warm amber", 4 to "Chorus – blue & movers", 5 to "Solo spot", 6 to "Blackout").forEach { show.cues.add(Cue(it.first, it.second)) }
         listOf("Front", "Back", "Movers", "LED bar", "Cyc", "Spot", "Haze", "House", "Side L", "Side R").forEachIndexed { i, s -> masterLabel[i + 1] = s; masterLevel[i + 1] = listOf(0.8f, 0.55f, 1f, 0.3f, 0f, 0.65f, 0.2f, 0f, 0.45f, 0.45f)[i] }
         masterPageLabel[1] = "Concert"
-        listOf("Ch 1", "Ch 2", "Ch 3", "Ch 4", "Ch 5", "Ch 6", "Ch 7", "Ch 8", "LED 1", "LED 2", "LED 3", "LED 4", "Mover 1", "Mover 2", "Mover 3", "Mover 4").forEachIndexed { i, s -> selectLabel[i + 1] = s }
-        selectPageLabel[1] = "Channels"
+        show.channelNames.clear(); show.groups.clear(); show.masterNames.clear()
+        listOf("Front L", "Front C", "Front R", "Back L", "Back C", "Back R", "Side L", "Side R", "LED 1", "LED 2", "LED 3", "LED 4", "Mover 1", "Mover 2", "Mover 3", "Mover 4").forEachIndexed { i, s -> show.channelNames[i + 1] = s }
+        show.groups.add(Group("Front wash", mutableListOf(1, 2, 3))); show.groups.add(Group("LED bar", mutableListOf(9, 10, 11, 12)))
+        show.groups.add(Group("Movers", mutableListOf(13, 14, 15, 16))); show.groups.add(Group("Choir", mutableListOf(41, 42, 43, 44, 45)))
+        show.masterNames["1:4"] = "LED bar stage left"
+        selected.addAll(listOf(9, 10, 11, 12, 13, 14))
         lastCue = 3; intensity = 0.75f; hue = 0.085f; sat = 0.9f; pan = 0.62f; tilt = 0.4f
         show.spots[0] = 0.5f to 0.5f; show.spots[1] = 0.62f to 0.4f; show.spots[4] = 0.2f to 0.7f
     }
@@ -715,6 +899,8 @@ class FocoActivity : Activity() {
                 "goto" -> congo.gotoStep(a[1].toInt(), a.getOrNull(2)?.toFloat())
                 "level" -> congo.intensity(a[1].toFloat())
                 "refresh" -> congo.refresh()
+                "ch" -> toggleChannel(a[1].toInt())
+                "clear" -> clearSelection()
             }
         }
     }

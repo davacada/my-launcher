@@ -5,7 +5,7 @@ adb install -r foco/build/outputs/apk/debug/foco-debug.apk || exit 1
 cat > /tmp/osc_listen.py <<'PY'
 import socket, struct, sys
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 7000)); s.settimeout(1)
-out = open("/tmp/osc.log", "w")
+out = open("/tmp/osc.log", "a")
 def rs(b, i):
     e = b.index(b"\0", i); v = b[i:e].decode(); i = e + 1; i += (4 - i % 4) % 4; return v, i
 import time; end = time.time() + 400
@@ -19,7 +19,7 @@ while time.time() < end:
         elif t == "s": v, i = rs(b, i); args.append(v)
     out.write(addr + " " + " ".join(map(str, args)) + "\n"); out.flush()
 PY
-python3 /tmp/osc_listen.py >/dev/null 2>&1 &
+rm -f /tmp/osc.log; python3 /tmp/osc_listen.py >/dev/null 2>&1 &
 LP=$!
 P=com.davacada.foco/.FocoActivity
 shot() { sleep 4; adb exec-out screencap -p > $1.png; }
@@ -31,6 +31,15 @@ adb shell am start -S -n $P --es theme clay --es tab colour --ez demo true --es 
 adb shell am start -S -n $P --es theme clay --es tab move --ez demo true --es host 10.0.2.2 >/dev/null; shot f_clay_move
 adb shell am start -S -n $P --es theme neon --es tab move --ez demo true --es host 10.0.2.2 >/dev/null; shot f_neon_move
 adb shell am start -S -n $P --es theme clay --es tab cues --ez demo true --es host 10.0.2.2 --ez settings true >/dev/null; shot f_clay_settings
+# faders: a sideways swipe scrolls the row and must not move a fader; a drag up does
+adb shell am start -S -n $P --es theme clay --es tab faders --es host 10.0.2.2 >/dev/null; sleep 4
+echo "MARK swipe-sideways" >> /tmp/osc.log
+adb shell input swipe 950 1300 150 1320 400; sleep 2; adb exec-out screencap -p > f_faders_scrolled.png
+echo "MARK drag-up" >> /tmp/osc.log
+adb shell input swipe 300 1700 302 1300 500; sleep 2
+echo "MARK channels" >> /tmp/osc.log
+adb shell am start -S -n $P --es theme clay --es tab select --es host 10.0.2.2 --es press "'ch:5;ch:45;ch:7;ch:5'" >/dev/null; sleep 4
+echo "MARK end" >> /tmp/osc.log
 # the update button: check GitHub, then try installing (Foco needs "install unknown apps" first)
 adb shell appops set com.davacada.foco REQUEST_INSTALL_PACKAGES allow
 adb shell am start -S -n $P --es theme clay --ez update true >/dev/null; sleep 5; adb exec-out screencap -p > f_upd1.png; sleep 25; adb exec-out screencap -p > f_upd2.png
