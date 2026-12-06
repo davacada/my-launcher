@@ -1,0 +1,740 @@
+package com.davacada.foco
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlin.math.min
+
+/**
+ * Foco: a phone remote for ETC Congo / Congo Kid, over OSC.
+ * Faders (masters), cues (main playback, record & update), select (direct selects, groups),
+ * colour (hue & saturation of LED fixtures) and move (pan & tilt of moving heads).
+ */
+class FocoActivity : Activity() {
+
+    private lateinit var show: Show
+    private lateinit var link: OscLink
+    private lateinit var congo: Congo
+    private lateinit var root: FrameLayout
+    private lateinit var content: FrameLayout
+    private lateinit var status: TextView
+    private val fonts = HashMap<String, Pair<Typeface, Typeface>>()
+
+    // what the console has told us
+    private val masterLevel = HashMap<Int, Float>()
+    private val masterLabel = HashMap<Int, String>()
+    private val masterPageLabel = HashMap<Int, String>()
+    private val selectLabel = HashMap<Int, String>()
+    private val selectPageLabel = HashMap<Int, String>()
+    private val faderViews = HashMap<Int, Fader>()
+    private val faderText = HashMap<Int, TextView>()
+    private var relabel = false
+
+    // what the phone keeps track of
+    private var intensity = 0f
+    private var hue = 0f; private var sat = 0f
+    private var pan = 0.5f; private var tilt = 0.5f
+    private var fine = false
+    private var lastCue: Int? = null
+    private val taps = ArrayList<Long>()
+    private var bpm = 0
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun dpf(v: Float) = v * resources.displayMetrics.density
+
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        Look.d = resources.displayMetrics.density
+        show = Show(getSharedPreferences("foco", Context.MODE_PRIVATE))
+        intent?.getStringExtra("theme")?.let { show.theme = it }
+        intent?.getStringExtra("tab")?.let { show.tab = it }
+        intent?.getStringExtra("host")?.let { show.host = it }
+        intent?.getIntExtra("sendPort", 0)?.takeIf { it > 0 }?.let { show.sendPort = it }
+        if (intent?.getBooleanExtra("demo", false) == true) demo()
+        link = OscLink({ a, v -> onConsole(a, v) }, { updateStatus() })
+        link.configure(show.host, show.sendPort, show.listenPort)
+        congo = Congo(link)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        root = FrameLayout(this)
+        setContentView(root)
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+            } else @Suppress("DEPRECATION") v.setPadding(ins.systemWindowInsetLeft, ins.systemWindowInsetTop, ins.systemWindowInsetRight, ins.systemWindowInsetBottom)
+            ins
+        }
+        build()
+        if (show.host.isNotEmpty()) congo.refresh()
+        intent?.getStringExtra("press")?.let { root.postDelayed({ testPress(it) }, 1500) }
+        if (intent?.getBooleanExtra("settings", false) == true) root.post { openSettings() }
+    }
+
+    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); build() }
+    override fun onPause() { super.onPause(); show.save() }
+    override fun onDestroy() { link.close(); super.onDestroy() }
+
+    // ---------------------------------------------------------------- look
+
+    private fun font(file: String, w: Int): Typeface = try {
+        Typeface.Builder(assets, "fonts/$file").setFontVariationSettings("'wght' $w").build()
+    } catch (e: Exception) { if (w > 600) Typeface.DEFAULT_BOLD else Typeface.DEFAULT }
+
+    private fun fontsFor(t: Theme) = fonts.getOrPut(t.id) { font(t.font, t.weight) to font(t.font, if (t.font == "nunito.ttf") 800 else 700) }
+
+    private fun applyTheme() {
+        val t = Themes.byId(show.theme)
+        Look.t = t
+        val (f, b) = fontsFor(t); Look.face = f; Look.bold = b
+        root.setBackgroundColor(t.bg)
+        window.statusBarColor = t.bg; window.navigationBarColor = t.bg
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (t.dark) 0 else (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
+    }
+
+    private fun text(s: String, sp: Float, color: Int = Look.t.ink, bold: Boolean = false) = TextView(this).apply {
+        text = s; setTextSize(TypedValue.COMPLEX_UNIT_SP, sp); setTextColor(color); typeface = if (bold) Look.bold else Look.face
+        includeFontPadding = false
+    }
+
+    private fun key(label: String, sub: String? = null, role: Key.Role = Key.Role.NORMAL, size: Float = 16f) = Key(this, label, sub, role, size)
+
+    private fun row(vararg v: Pair<View, Float>, h: Int = 64): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        for ((view, w) in v) addView(view, LinearLayout.LayoutParams(0, dp(h), w))
+    }
+
+    private fun lp(w: Int = -1, h: Int = -2, top: Int = 0) = LinearLayout.LayoutParams(w, h).apply { topMargin = dp(top) }
+
+    private fun col() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+    private val sideways get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    // ---------------------------------------------------------------- layout
+
+    private val tabs = listOf("faders" to "Faders", "cues" to "Cues", "select" to "Select", "colour" to "Colour", "move" to "Move")
+
+    private fun build() {
+        applyTheme()
+        root.removeAllViews()
+        val t = Look.t
+        val main = col()
+        root.addView(main, FrameLayout.LayoutParams(-1, -1))
+
+        // top: name, connection, settings
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), dp(6), dp(10), dp(2)) }
+        top.addView(text("Foco", 26f, t.ink, true), LinearLayout.LayoutParams(0, -2, 1f))
+        status = text("", 13f, t.sub, true).apply {
+            gravity = Gravity.CENTER; setPadding(dp(12), dp(7), dp(12), dp(7))
+            setOnClickListener { openSettings() }
+        }
+        top.addView(status, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(4) })
+        top.addView(key("⚙", role = Key.Role.QUIET, size = 20f).apply { onTap = { openSettings() }; contentDescription = "Settings" }, LinearLayout.LayoutParams(dp(56), dp(56)))
+        main.addView(top, lp(h = dp(62)))
+
+        content = FrameLayout(this)
+        main.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // tab bar
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(6), dp(4), dp(6), dp(6)) }
+        for ((id, name) in tabs) {
+            val cell = col().apply { gravity = Gravity.CENTER; isClickable = true; contentDescription = name }
+            val icon = TabIcon(this, id).apply { on = show.tab == id }
+            cell.addView(icon, LinearLayout.LayoutParams(dp(26), dp(26)))
+            cell.addView(text(name, 11.5f, if (show.tab == id) t.accent else t.sub, show.tab == id).apply { gravity = Gravity.CENTER }, lp(top = 3))
+            if (show.tab == id) cell.background = GradientDrawable().apply { cornerRadius = dpf(16f); setColor(Look.alpha(t.accent, if (t.dark) 0.14f else 0.12f)) }
+            cell.setOnClickListener { if (show.tab != id) { show.tab = id; build() } }
+            bar.addView(cell, LinearLayout.LayoutParams(0, dp(58), 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        }
+        main.addView(bar, lp())
+        showTab()
+        updateStatus()
+    }
+
+    private fun showTab() {
+        content.removeAllViews(); faderViews.clear(); faderText.clear()
+        val v = when (show.tab) { "faders" -> fadersTab(); "select" -> selectTab(); "colour" -> colourTab(); "move" -> moveTab(); else -> cuesTab() }
+        content.addView(v, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun updateStatus() {
+        if (!::status.isInitialized) return
+        val t = Look.t
+        val (label, c) = when {
+            show.host.isEmpty() -> "Set up console" to t.sub
+            link.lastError != null -> "Can't reach" to 0xFFE0564B.toInt()
+            link.replying -> "● Connected" to 0xFF3FAE6A.toInt()
+            else -> "● Sending" to 0xFFE0A03B.toInt()
+        }
+        status.text = label; status.setTextColor(if (t.id == "stage") t.ink else c)
+        status.background = GradientDrawable().apply { cornerRadius = dpf(18f); setColor(Look.alpha(if (t.id == "stage") t.ink else c, 0.14f)) }
+        if (relabel) { relabel = false; root.removeCallbacks(rebuildTab); root.postDelayed(rebuildTab, 120) }
+    }
+
+    private val rebuildTab = Runnable { if (show.tab == "select" || show.tab == "faders" || show.tab == "move") showTab() }
+
+    // ---------------------------------------------------------------- the console talking back
+
+    private fun onConsole(addr: String, args: List<Any>) {
+        val parts = addr.trim('/').split('/')
+        val n = parts.lastOrNull()?.toIntOrNull()
+        val f = (args.firstOrNull() as? Float) ?: (args.firstOrNull() as? Int)?.toFloat()
+        val s = args.firstOrNull() as? String
+        when {
+            addr.startsWith("/masters/fader/") && n != null && f != null -> {
+                masterLevel[n] = f; faderViews[n]?.value = f; faderText[n]?.text = "${(f * 100).toInt()}%"
+            }
+            addr.startsWith("/masters/page/label/") && n != null && s != null -> { masterPageLabel[n] = s; relabel = true }
+            addr.startsWith("/masters/label/") && n != null && s != null -> { masterLabel[n] = s; relabel = true }
+            addr.startsWith("/directselects/page/label/") && n != null && s != null -> { selectPageLabel[n] = s; relabel = true }
+            addr.startsWith("/directselects/label/") && n != null && s != null -> { selectLabel[n] = s; relabel = true }
+        }
+    }
+
+    // ---------------------------------------------------------------- faders
+
+    private fun fadersTab(): View {
+        val t = Look.t
+        val v = col().apply { setPadding(dp(12), dp(4), dp(12), dp(8)) }
+        val page = show.masterPage
+        val pageName = masterPageLabel[page]?.takeIf { it.isNotBlank() }
+        val pageRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        pageRow.addView(key("‹", size = 24f).apply { contentDescription = "Previous page"; onTap = { setMasterPage(page - 1) } }, LinearLayout.LayoutParams(dp(64), dp(60)))
+        pageRow.addView(col().apply {
+            gravity = Gravity.CENTER
+            addView(text("PAGE $page", 12f, t.sub, true).apply { gravity = Gravity.CENTER; letterSpacing = 0.12f }, lp())
+            addView(text(pageName ?: "Masters", 19f, t.ink, true).apply { gravity = Gravity.CENTER }, lp(top = 3))
+            setOnClickListener { askNumber("Go to master page", page) { setMasterPage(it) } }
+        }, LinearLayout.LayoutParams(0, dp(60), 1f))
+        pageRow.addView(key("›", size = 24f).apply { contentDescription = "Next page"; onTap = { setMasterPage(page + 1) } }, LinearLayout.LayoutParams(dp(64), dp(60)))
+        v.addView(pageRow, lp())
+
+        val strips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val n = show.masters
+        val sw = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 24
+        val stripW = if (n * 80 <= sw) (sw / n).toInt() else 80
+        for (x in 1..n) {
+            val s = col().apply { gravity = Gravity.CENTER_HORIZONTAL }
+            s.addView(text(masterLabel[x]?.takeIf { it.isNotBlank() } ?: "M$x", 13f, t.ink, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(top = 6))
+            val pct = text("${((masterLevel[x] ?: 0f) * 100).toInt()}%", 12f, t.sub).apply { gravity = Gravity.CENTER }
+            s.addView(pct, lp(top = 3)); faderText[x] = pct
+            val fd = Fader(this).apply {
+                value = masterLevel[x] ?: 0f
+                contentDescription = "Master $x"
+                onChange = { lv -> masterLevel[x] = lv; pct.text = "${(lv * 100).toInt()}%"; congo.masterLevel(x, lv) }
+            }
+            faderViews[x] = fd
+            s.addView(fd, LinearLayout.LayoutParams(-1, 0, 1f))
+            s.addView(key("Flash", size = 13f).apply { onDown = { congo.masterFlash(x, true) }; onUp = { congo.masterFlash(x, false) } }, lp(h = dp(54)))
+            s.addView(key("Go", size = 13f, role = Key.Role.QUIET).apply { onDown = { congo.masterKey(x, true) }; onUp = { congo.masterKey(x, false) }
+                onLong = { askNumber("Master $x: go to step", 1) { st -> congo.masterGoto(x, st) } } }, lp(h = dp(50)))
+            strips.addView(s, LinearLayout.LayoutParams(dp(stripW), -1))
+        }
+        val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(strips, FrameLayout.LayoutParams(-2, -1)) }
+        v.addView(hs, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
+        return v
+    }
+
+    private fun setMasterPage(p: Int) {
+        show.masterPage = p.coerceIn(1, 999); congo.masterPage(show.masterPage); congo.refresh(); showTab()
+    }
+
+    // ---------------------------------------------------------------- cues
+
+    private fun cuesTab(): View {
+        val t = Look.t
+        val v = col().apply { setPadding(dp(12), dp(4), dp(12), dp(6)) }
+        // what's live
+        val live = show.cues.firstOrNull { it.step == lastCue }
+        val next = show.cues.firstOrNull { it.step > (lastCue ?: 0) }
+        val card = Panel(this).apply {
+            setPadding(dp(22), dp(16), dp(22), dp(16))
+            addView(text("MAIN PLAYBACK", 11.5f, t.sub, true).apply { letterSpacing = 0.14f }, lp())
+            addView(text(when { live != null -> "${live.step}  ·  ${live.name.ifBlank { "Step ${live.step}" }}"; lastCue != null -> "Step $lastCue"; else -> "Ready" }, 24f, t.ink, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(top = 6))
+            addView(text(next?.let { "Next  ${it.step}  ·  ${it.name.ifBlank { "Step ${it.step}" }}" } ?: "Press GO to run the next step", 14f, t.sub), lp(top = 6))
+        }
+        v.addView(card, lp())
+
+        val big = if (sideways) 76 else 96
+        v.addView(row(
+            key("◀◀", "Back", size = 20f).apply { onDown = { congo.back(true) }; onUp = { congo.back(false); stepBy(-1) } } to 1f,
+            key("❚❚", "Pause", size = 20f).apply { onDown = { congo.pause(true) }; onUp = { congo.pause(false) } } to 1f,
+            key("GO", role = Key.Role.GO, size = 30f).apply { contentDescription = "Go"; onDown = { congo.go(true) }; onUp = { congo.go(false); stepBy(1) } } to 2f,
+            h = big), lp(top = 8))
+        val fade = show.fadeTime
+        v.addView(row(
+            key("Step −", size = 14f).apply { onDown = { congo.seqMinus(true) }; onUp = { congo.seqMinus(false) } } to 1f,
+            key("Step +", size = 14f).apply { onDown = { congo.seqPlus(true) }; onUp = { congo.seqPlus(false) } } to 1f,
+            key("Go to…", size = 14f).apply { onTap = { askNumber("Go to step", (lastCue ?: 0) + 1) { goTo(it) } } } to 1f,
+            key(if (fade == null) "Cue time" else "${fmt(fade)} s", "fade", size = 14f).apply { on = fade != null; onTap = { pickFade() } } to 1f,
+            h = 58), lp(top = 2))
+        v.addView(row(
+            key("● Record", size = 15f, role = Key.Role.ACCENT).apply { onTap = { recordCue() } } to 1f,
+            key("↻ Update", size = 15f).apply { onTap = { updateCue() } } to 1f,
+            key("＋ Name a cue", size = 14f, role = Key.Role.QUIET).apply { onTap = { editCue(null) } } to 1f,
+            h = 58), lp(top = 2))
+
+        // the cue list
+        val list = col()
+        if (show.cues.isEmpty()) list.addView(text("Your cues appear here. Record one, or add the cues already on the console with ＋ — tap a cue to go to it, hold to rename or remove it.", 14f, t.sub).apply { setPadding(dp(8), dp(14), dp(8), dp(8)); setLineSpacing(0f, 1.2f) }, lp())
+        for (c in show.cues) {
+            val k = CueRow(this, c.step, c.name.ifBlank { "Step ${c.step}" }, c.step == lastCue).apply {
+                setOnClickListener { goTo(c.step) }
+                setOnLongClickListener { editCue(c); true }
+            }
+            list.addView(k, lp(h = dp(58), top = 2))
+        }
+        v.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
+        return v
+    }
+
+    private fun fmt(f: Float) = if (f % 1f == 0f) f.toInt().toString() else f.toString()
+
+    private fun stepBy(d: Int) {
+        val steps = show.cues.map { it.step }
+        val cur = lastCue
+        lastCue = when {
+            steps.isEmpty() -> ((cur ?: 0) + d).coerceAtLeast(1)
+            d > 0 -> steps.firstOrNull { it > (cur ?: 0) } ?: ((cur ?: 0) + 1)
+            else -> steps.lastOrNull { it < (cur ?: Int.MAX_VALUE) } ?: cur
+        }
+        if (show.tab == "cues") showTab()
+    }
+
+    private fun goTo(step: Int) { congo.gotoStep(step, show.fadeTime); lastCue = step; showTab() }
+
+    private fun pickFade() {
+        val opts = listOf<Float?>(null, 0f, 1f, 2f, 3f, 5f, 8f, 10f)
+        dialog().setTitle("Time for Go to").setItems(opts.map { if (it == null) "The cue's own time" else "${fmt(it)} seconds" }.toTypedArray()) { _, i ->
+            show.fadeTime = opts[i]; showTab()
+        }.show()
+    }
+
+    private fun recordCue() {
+        val nextStep = (show.cues.maxOfOrNull { it.step } ?: (lastCue ?: 0)) + 1
+        askText("Record cue", "Records the console's live look as a new step (Congo macro ${show.macroRecord}). Name it:", "") { name ->
+            congo.macro(show.macroRecord)
+            show.cues.add(Cue(nextStep, name)); show.cues.sortBy { it.step }; show.save()
+            lastCue = nextStep; showTab()
+        }
+    }
+
+    private fun updateCue() {
+        val c = lastCue
+        dialog().setTitle("Update cue").setMessage("Save the changes on stage into ${if (c != null) "step $c" else "the live step"}? (Congo macro ${show.macroUpdate})")
+            .setPositiveButton("Update") { _, _ -> congo.macro(show.macroUpdate) }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun editCue(c: Cue?) {
+        val box = col().apply { setPadding(dp(22), dp(8), dp(22), 0) }
+        val num = EditText(this).apply { hint = "Step number"; inputType = InputType.TYPE_CLASS_NUMBER; setText(c?.step?.toString() ?: ((show.cues.maxOfOrNull { it.step } ?: 0) + 1).toString()) }
+        val name = EditText(this).apply { hint = "Name (e.g. Opening wash)"; setText(c?.name ?: ""); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        box.addView(num); box.addView(name)
+        val d = dialog().setTitle(if (c == null) "Name a cue" else "Cue ${c.step}").setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val st = num.text.toString().toIntOrNull() ?: return@setPositiveButton
+                if (c == null) show.cues.add(Cue(st, name.text.toString())) else { c.step = st; c.name = name.text.toString() }
+                show.cues.sortBy { it.step }; show.save(); showTab()
+            }.setNegativeButton("Cancel", null)
+        if (c != null) d.setNeutralButton("Remove") { _, _ -> show.cues.remove(c); show.save(); showTab() }
+        d.show()
+    }
+
+    // ---------------------------------------------------------------- select (direct selects, groups)
+
+    private fun selectTab(): View {
+        val t = Look.t
+        val v = col().apply { setPadding(dp(12), dp(2), dp(12), dp(6)) }
+        val pages = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (p in 1..5) pages.addView(key("$p", selectPageLabel[p]?.takeIf { it.isNotBlank() } ?: listOf("", "Channels", "Groups", "Palettes", "Presets", "Effects")[p], size = 17f).apply {
+            on = show.selectPage == p; onTap = { show.selectPage = p; congo.selectPage(p); congo.refresh(); showTab() }
+        }, LinearLayout.LayoutParams(0, dp(62), 1f))
+        v.addView(pages, lp())
+
+        val grid = col()
+        val cols = if (sideways) 8 else 4
+        for (r in 0 until 40 / cols) {
+            val rw = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 1..cols) {
+                val k = r * cols + c
+                val label = selectLabel[k]?.takeIf { it.isNotBlank() }
+                rw.addView(key(label ?: "$k", if (label != null) "$k" else null, size = if (label != null) 14f else 17f).apply {
+                    contentDescription = "Direct select $k"
+                    onDown = { congo.selectKey(k, true) }; onUp = { congo.selectKey(k, false) }
+                }, LinearLayout.LayoutParams(0, dp(64), 1f))
+            }
+            grid.addView(rw, lp())
+        }
+        v.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(grid) }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
+
+        v.addView(row(
+            key("Record group", size = 14f, role = Key.Role.ACCENT).apply { onTap = { confirmMacro("Record group", "Record the selected lights as a group (Congo macro ${show.macroGroup})?", show.macroGroup) } } to 1.3f,
+            key("Clear", size = 14f).apply { onTap = { congo.macro(show.macroClear) } } to 1f,
+            key("Full", size = 14f).apply { onTap = { setIntensity(1f) } } to 0.8f,
+            key("Out", size = 14f).apply { onTap = { setIntensity(0f) } } to 0.8f,
+            h = 58), lp(top = 4))
+        v.addView(levelRow(), lp(h = dp(56)))
+        return v
+    }
+
+    private fun confirmMacro(title: String, msg: String, n: Int) {
+        dialog().setTitle(title).setMessage(msg).setPositiveButton(title) { _, _ -> congo.macro(n) }.setNegativeButton("Cancel", null).show()
+    }
+
+    /** "Level" and a sideways fader for the intensity of what's selected. */
+    private var levelText: TextView? = null
+    private fun levelRow(): View {
+        val t = Look.t
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val lt = text("${(intensity * 100).toInt()}%", 15f, t.ink, true).apply { gravity = Gravity.CENTER }
+        levelText = lt
+        r.addView(text("Level", 13f, t.sub, true), LinearLayout.LayoutParams(dp(52), -2).apply { marginStart = dp(6) })
+        r.addView(Fader(this, vertical = false).apply {
+            value = intensity; contentDescription = "Intensity"
+            onChange = { lv -> intensity = lv; lt.text = "${(lv * 100).toInt()}%"; congo.intensity(lv) }
+        }, LinearLayout.LayoutParams(0, -1, 1f))
+        r.addView(lt, LinearLayout.LayoutParams(dp(56), -2))
+        return r
+    }
+
+    private fun setIntensity(v: Float) { intensity = v; congo.intensity(v); showTab() }
+
+    // ---------------------------------------------------------------- colour
+
+    private val swatches = listOf(
+        Triple("Red", 0f, 1f), Triple("Amber", 0.085f, 1f), Triple("Yellow", 0.15f, 1f), Triple("Green", 0.33f, 1f),
+        Triple("Cyan", 0.5f, 1f), Triple("Blue", 0.62f, 1f), Triple("Congo", 0.68f, 1f), Triple("UV", 0.75f, 1f),
+        Triple("Magenta", 0.83f, 1f), Triple("Pink", 0.93f, 0.55f), Triple("Warm", 0.08f, 0.32f), Triple("White", 0f, 0f))
+
+    private fun colourTab(): View {
+        val t = Look.t
+        val v = col().apply { setPadding(dp(12), dp(2), dp(12), dp(6)) }
+        val readout = text("", 13f, t.sub, true).apply { gravity = Gravity.CENTER }
+        fun say() { readout.text = "Hue ${(hue * 360).toInt()}°   ·   Saturation ${(sat * 100).toInt()}%" }
+        val wheel = ColorWheel(this).apply {
+            set(hue, sat); contentDescription = "Colour wheel"
+            onChange = { h, s -> hue = h; sat = s; say(); congo.hueSat(h, s) }
+        }
+        say()
+        if (sideways) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            r.addView(wheel, LinearLayout.LayoutParams(0, -1, 1f))
+            val side = col()
+            side.addView(readout, lp())
+            side.addView(swatchGrid(wheel, 4, ::say), lp(top = 6))
+            side.addView(levelRow(), lp(h = dp(56), top = 6))
+            r.addView(side, LinearLayout.LayoutParams(0, -1, 1.3f))
+            v.addView(r, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else {
+            v.addView(wheel, LinearLayout.LayoutParams(-1, 0, 1f))
+            v.addView(readout, lp(top = 2))
+            v.addView(swatchGrid(wheel, 6, ::say), lp(top = 6))
+            v.addView(levelRow(), lp(h = dp(56), top = 4))
+        }
+        return v
+    }
+
+    private fun swatchGrid(wheel: ColorWheel, cols: Int, say: () -> Unit): View {
+        val g = col()
+        swatches.chunked(cols).forEach { chunk ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((name, h, s) in chunk) r.addView(key(name, size = 11.5f).apply {
+                swatch = if (name == "Congo") 0xFF1F1A9E.toInt() else Color.HSVToColor(floatArrayOf(h * 360, if (name == "White") 0f else s, if (name == "UV") 0.85f else 1f))
+                onTap = { hue = h; sat = s; wheel.set(h, s); say(); congo.hueSat(h, s) }
+            }, LinearLayout.LayoutParams(0, dp(54), 1f))
+            g.addView(r)
+        }
+        return g
+    }
+
+    // ---------------------------------------------------------------- move (moving heads)
+
+    private fun moveTab(): View {
+        val t = Look.t
+        val v = col().apply { setPadding(dp(12), dp(2), dp(12), dp(6)) }
+        val pad = XYPad(this).apply {
+            set(pan, tilt); fine = this@FocoActivity.fine; contentDescription = "Pan and tilt"
+            onChange = { p, tl -> pan = p; tilt = tl; congo.panTilt(p, tl) }
+        }
+        val controls = col()
+        controls.addView(row(
+            key("Fine", size = 14f).apply { on = fine; onTap = { fine = !fine; on = fine; pad.fine = fine } } to 1f,
+            key("Centre", size = 14f).apply { onTap = { pan = 0.5f; tilt = 0.5f; pad.set(0.5f, 0.5f); congo.panTilt(0.5f, 0.5f) } } to 1f,
+            key("Beam", "page ${show.beamPage}", size = 14f).apply { onTap = { show.selectPage = show.beamPage; congo.selectPage(show.beamPage); show.tab = "select"; build() } } to 1f,
+            key("Tap", if (bpm > 0) "$bpm BPM" else "tempo", size = 14f).apply { onTap = { tapTempo(this) } } to 1f,
+            h = 60), lp())
+        // eight spots: tap to go there, hold to store where the head points now
+        for (half in 0..1) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (i in half * 4 until half * 4 + 4) {
+                val sp = show.spots[i]
+                r.addView(key("P${i + 1}", if (sp == null) "hold to save" else "%d · %d".format((sp.first * 100).toInt(), (sp.second * 100).toInt()), size = 15f).apply {
+                    on = sp != null && kotlin.math.abs(sp.first - pan) < 0.002f && kotlin.math.abs(sp.second - tilt) < 0.002f
+                    onTap = { show.spots[i]?.let { (p, tl) -> pan = p; tilt = tl; pad.set(p, tl); congo.panTilt(p, tl); showTab() } }
+                    onLong = { show.spots[i] = pan to tilt; show.save(); showTab() }
+                }, LinearLayout.LayoutParams(0, dp(58), 1f))
+            }
+            controls.addView(r, lp())
+        }
+        controls.addView(levelRow(), lp(h = dp(56), top = 2))
+        if (sideways) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            r.addView(pad, LinearLayout.LayoutParams(0, -1, 1f))
+            r.addView(ScrollView(this).apply { addView(controls) }, LinearLayout.LayoutParams(0, -1, 1.2f))
+            v.addView(r, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else {
+            v.addView(pad, LinearLayout.LayoutParams(-1, 0, 1f))
+            v.addView(controls, lp(top = 4))
+        }
+        return v
+    }
+
+    private fun tapTempo(k: Key) {
+        congo.tap(1)
+        val now = System.currentTimeMillis()
+        if (taps.isNotEmpty() && now - taps.last() > 2500) taps.clear()
+        taps.add(now); while (taps.size > 6) taps.removeAt(0)
+        if (taps.size >= 2) bpm = (60000.0 / ((taps.last() - taps.first()).toDouble() / (taps.size - 1))).toInt()
+        k.sub = if (bpm > 0) "$bpm BPM" else "tempo"; k.invalidate()
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    private fun openSettings() {
+        val t = Look.t
+        val sheet = FrameLayout(this).apply { setBackgroundColor(t.bg); isClickable = true }
+        val v = col().apply { setPadding(dp(18), dp(8), dp(18), dp(28)) }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(text("Settings", 26f, t.ink, true), LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(key("Done", role = Key.Role.ACCENT, size = 15f).apply { onTap = { saveSettings(); root.removeView(sheet); build() } }, LinearLayout.LayoutParams(dp(96), dp(56)))
+        v.addView(head, lp())
+
+        fun section(s: String) = v.addView(text(s.uppercase(), 12f, t.sub, true).apply { letterSpacing = 0.12f }, lp(top = 22))
+        fun note(s: String) = v.addView(text(s, 13.5f, t.sub).apply { setLineSpacing(0f, 1.25f) }, lp(top = 6))
+        fun field(label: String, value: String, number: Boolean, hint: String = ""): EditText {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            r.addView(text(label, 15f, t.ink, true), LinearLayout.LayoutParams(0, -2, 1f))
+            val e = EditText(this).apply {
+                setText(value); this.hint = hint; setTextColor(t.ink); setHintTextColor(t.sub); typeface = Look.bold; textSize = 16f
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL; setSingleLine()
+                inputType = if (number) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                background = GradientDrawable().apply { cornerRadius = dpf(12f); setColor(t.track) }
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+            }
+            r.addView(e, LinearLayout.LayoutParams(dp(if (number) 110 else 190), -2))
+            v.addView(r, lp(top = 10)); return e
+        }
+
+        section("Console")
+        val ip = field("Congo IP address", show.host, false, "192.168.1.10")
+        val sp = field("Congo OSC port", show.sendPort.toString(), true)
+        val lpt = field("Phone listens on", show.listenPort.toString(), true)
+        note("On the Congo: Browser › General Settings › Play Settings › Show Control — turn OSC on, receive port ${show.sendPort}. " +
+            "So labels and fader levels come back to the phone, set OSC output to this phone, ${OscLink.phoneIp()}, port ${show.listenPort}. " +
+            "The Congo's IP is in Browser › About › About Congo. Phone and console need to be on the same network. OSC needs Congo software 6.3 or newer.")
+        v.addView(row(key("Test connection", size = 14f).apply { onTap = { saveSettings(); congo.refresh(); postDelayed({ updateStatus(); sub = if (link.replying) "console replied ✓" else "no reply yet"; invalidate() }, 1200) } } to 1f, h = 58), lp(top = 8))
+
+        section("Masters on the Faders tab")
+        val mr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (n in listOf(4, 6, 10, 20)) mr.addView(key("$n", size = 16f).apply { on = show.masters == n; onTap = { show.masters = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
+        v.addView(mr, lp(top = 6))
+
+        section("Record, update and groups")
+        note("Congo's OSC can't press Record itself, so Foco runs a macro for each. Record these macros once on the desk (Macro › Learn): " +
+            "Record = record the live look as the next step · Update = update the live step · Record group = record the selection as the next group · Clear = clear the selection.")
+        val mRec = field("Record cue macro", show.macroRecord.toString(), true)
+        val mUpd = field("Update cue macro", show.macroUpdate.toString(), true)
+        val mGrp = field("Record group macro", show.macroGroup.toString(), true)
+        val mClr = field("Clear selection macro", show.macroClear.toString(), true)
+        val beam = field("Beam palettes page", show.beamPage.toString(), true)
+        note("The Move tab's Beam key opens this direct-select page — put gobo, zoom, focus and prism palettes there.")
+
+        section("Theme")
+        val themes = col()
+        Themes.all.chunked(2).forEach { pair ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (th in pair) r.addView(ThemeCard(this, th, fontsFor(th), th.id == show.theme).apply {
+                setOnClickListener { saveSettings(); show.theme = th.id; show.save(); root.removeView(sheet); build(); openSettings() }
+            }, LinearLayout.LayoutParams(0, dp(132), 1f))
+            themes.addView(r, lp(top = 4))
+        }
+        v.addView(themes, lp(top = 6))
+
+        section("What's been sent")
+        val logText = synchronized(link.log) { link.log.toList().takeLast(14).joinToString("\n") }.ifEmpty { "Nothing yet." }
+        v.addView(text(logText, 12f, t.sub).apply { typeface = Typeface.MONOSPACE; setLineSpacing(0f, 1.2f) }, lp(top = 6))
+
+        val sc = ScrollView(this).apply { addView(v) }
+        sheet.addView(sc, FrameLayout.LayoutParams(-1, -1))
+        sheet.tag = Runnable {
+            show.host = ip.text.toString().trim()
+            show.sendPort = sp.text.toString().toIntOrNull() ?: 7000
+            show.listenPort = lpt.text.toString().toIntOrNull() ?: 8000
+            show.macroRecord = mRec.text.toString().toIntOrNull() ?: show.macroRecord
+            show.macroUpdate = mUpd.text.toString().toIntOrNull() ?: show.macroUpdate
+            show.macroGroup = mGrp.text.toString().toIntOrNull() ?: show.macroGroup
+            show.macroClear = mClr.text.toString().toIntOrNull() ?: show.macroClear
+            show.beamPage = (beam.text.toString().toIntOrNull() ?: show.beamPage).coerceIn(1, 5)
+        }
+        settingsSheet = sheet
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private var settingsSheet: FrameLayout? = null
+
+    private fun saveSettings() {
+        (settingsSheet?.tag as? Runnable)?.run()
+        show.save()
+        link.configure(show.host, show.sendPort, show.listenPort)
+        updateStatus()
+    }
+
+    override fun onBackPressed() {
+        val s = settingsSheet
+        if (s != null && s.parent != null) { saveSettings(); root.removeView(s); settingsSheet = null; build() }
+        else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    // ---------------------------------------------------------------- dialogs
+
+    private fun dialog() = AlertDialog.Builder(this, if (Look.t.dark) android.R.style.Theme_DeviceDefault_Dialog_Alert else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+
+    private fun askNumber(title: String, start: Int, done: (Int) -> Unit) {
+        val e = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(start.toString()); selectAll() }
+        val box = FrameLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(e) }
+        dialog().setTitle(title).setView(box).setPositiveButton("OK") { _, _ -> e.text.toString().toIntOrNull()?.let(done) }.setNegativeButton("Cancel", null).show()
+        e.requestFocus()
+    }
+
+    private fun askText(title: String, msg: String, start: String, done: (String) -> Unit) {
+        val e = EditText(this).apply { setText(start); hint = "Name"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        val box = FrameLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(e) }
+        dialog().setTitle(title).setMessage(msg).setView(box).setPositiveButton("Record") { _, _ -> done(e.text.toString()) }.setNegativeButton("Cancel", null).show()
+    }
+
+    // ---------------------------------------------------------------- testing
+
+    private fun demo() {
+        show.cues.clear()
+        listOf(1 to "Preset · house to half", 2 to "Opening wash", 3 to "Verse – warm amber", 4 to "Chorus – blue & movers", 5 to "Solo spot", 6 to "Blackout").forEach { show.cues.add(Cue(it.first, it.second)) }
+        listOf("Front", "Back", "Movers", "LED bar", "Cyc", "Spot", "Haze", "House", "Side L", "Side R").forEachIndexed { i, s -> masterLabel[i + 1] = s; masterLevel[i + 1] = listOf(0.8f, 0.55f, 1f, 0.3f, 0f, 0.65f, 0.2f, 0f, 0.45f, 0.45f)[i] }
+        masterPageLabel[1] = "Concert"
+        listOf("Ch 1", "Ch 2", "Ch 3", "Ch 4", "Ch 5", "Ch 6", "Ch 7", "Ch 8", "LED 1", "LED 2", "LED 3", "LED 4", "Mover 1", "Mover 2", "Mover 3", "Mover 4").forEachIndexed { i, s -> selectLabel[i + 1] = s }
+        selectPageLabel[1] = "Channels"
+        lastCue = 3; intensity = 0.75f; hue = 0.085f; sat = 0.9f; pan = 0.62f; tilt = 0.4f
+        show.spots[0] = 0.5f to 0.5f; show.spots[1] = 0.62f to 0.4f; show.spots[4] = 0.2f to 0.7f
+    }
+
+    /** For tests: "go", "back", "master:3:0.5", "colour:0.6:1", "pantilt:0.3:0.7", "select:5", "page:2", "macro:901", "goto:4". */
+    private fun testPress(s: String) {
+        for (cmd in s.split(';')) {
+            val a = cmd.split(':')
+            when (a[0]) {
+                "go" -> { congo.go(true); congo.go(false) }
+                "back" -> { congo.back(true); congo.back(false) }
+                "master" -> congo.masterLevel(a[1].toInt(), a[2].toFloat())
+                "colour" -> congo.hueSat(a[1].toFloat(), a[2].toFloat())
+                "pantilt" -> congo.panTilt(a[1].toFloat(), a[2].toFloat())
+                "select" -> { congo.selectKey(a[1].toInt(), true); congo.selectKey(a[1].toInt(), false) }
+                "page" -> congo.selectPage(a[1].toInt())
+                "macro" -> congo.macro(a[1].toInt())
+                "goto" -> congo.gotoStep(a[1].toInt(), a.getOrNull(2)?.toFloat())
+                "level" -> congo.intensity(a[1].toFloat())
+                "refresh" -> congo.refresh()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- small views
+
+    /** A raised panel in the theme's style. */
+    private class Panel(c: Context) : LinearLayout(c) {
+        private val r = RectF()
+        init { orientation = VERTICAL; setWillNotDraw(false); if (Paintwork.needsSoftware()) setLayerType(LAYER_TYPE_SOFTWARE, null) }
+        override fun onDraw(cv: Canvas) {
+            val m = if (Look.t.style == KeyStyle.CLAY) 7 * Look.d else 2 * Look.d
+            r.set(m, m, width - m, height - m)
+            Paintwork.surface(cv, r, Look.t.surface.let { if (Look.t.style == KeyStyle.CLAY) Look.t.key else it }, false, false)
+        }
+    }
+
+    /** One cue in the list. */
+    private class CueRow(c: Context, val step: Int, val name: String, val live: Boolean) : View(c) {
+        private val r = RectF(); private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        init { isClickable = true; isLongClickable = true; contentDescription = "Cue $step, $name"; if (Paintwork.needsSoftware()) setLayerType(LAYER_TYPE_SOFTWARE, null) }
+        private var down = false
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            when (e.actionMasked) { android.view.MotionEvent.ACTION_DOWN -> { down = true; invalidate() }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { down = false; invalidate() } }
+            return super.onTouchEvent(e)
+        }
+        override fun onDraw(cv: Canvas) {
+            val t = Look.t; val d = Look.d
+            val m = if (t.style == KeyStyle.CLAY) 6 * d else 2 * d
+            r.set(m, m, width - m, height - m)
+            Paintwork.surface(cv, r, if (live) t.accent else t.key, down, live, min(t.radius * d, 16 * d))
+            val ink = if (live) t.onAccent else t.ink
+            p.typeface = Look.bold; p.textSize = 17 * resources.displayMetrics.scaledDensity; p.color = if (live) ink else t.accent
+            val cy = r.centerY() - (p.descent() + p.ascent()) / 2
+            cv.drawText("$step", r.left + 18 * d, cy, p)
+            p.color = ink; p.typeface = Look.face; p.textSize = 16 * resources.displayMetrics.scaledDensity
+            var s = name; val maxW = r.width() - 110 * d
+            while (p.measureText(s) > maxW && s.length > 2) s = s.dropLast(2) + "…"
+            cv.drawText(s, r.left + 64 * d, cy, p)
+            p.textAlign = Paint.Align.RIGHT; p.color = if (live) ink else t.sub; p.textSize = 13 * resources.displayMetrics.scaledDensity
+            cv.drawText(if (live) "LIVE" else "GO TO ›", r.right - 16 * d, cy, p); p.textAlign = Paint.Align.LEFT
+        }
+    }
+
+    /** A theme to pick, drawn in its own colours. */
+    private class ThemeCard(c: Context, val th: Theme, val f: Pair<Typeface, Typeface>, val picked: Boolean) : View(c) {
+        private val r = RectF(); private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        init { isClickable = true; contentDescription = "Theme ${th.name}"; setLayerType(LAYER_TYPE_SOFTWARE, null) }
+        override fun onDraw(cv: Canvas) {
+            val keep = Look.t; val kf = Look.face; val kb = Look.bold
+            Look.t = th; Look.face = f.first; Look.bold = f.second
+            val d = Look.d
+            r.set(5 * d, 5 * d, width - 5 * d, height - 5 * d)
+            p.color = th.bg; cv.drawRoundRect(r, 18 * d, 18 * d, p)
+            if (picked) { p.style = Paint.Style.STROKE; p.strokeWidth = 3 * d; p.color = keep.accent; cv.drawRoundRect(r, 18 * d, 18 * d, p); p.style = Paint.Style.FILL }
+            // a key, a GO key and a fader, in this theme
+            val k = RectF(r.left + 14 * d, r.top + 16 * d, r.left + 70 * d, r.top + 58 * d)
+            Paintwork.surface(cv, k, th.key, false, false, min(th.radius * d, 14 * d))
+            val g = RectF(k.right + 12 * d, k.top, k.right + 68 * d, k.bottom)
+            Paintwork.surface(cv, g, th.go, false, true, min(th.radius * d, 14 * d))
+            p.typeface = f.second; p.textSize = 13 * resources.displayMetrics.scaledDensity; p.textAlign = Paint.Align.CENTER
+            p.color = th.ink; cv.drawText("Flash", k.centerX(), k.centerY() + 5 * d, p)
+            p.color = th.onAccent; cv.drawText("GO", g.centerX(), g.centerY() + 5 * d, p)
+            val tr = RectF(r.right - 34 * d, r.top + 14 * d, r.right - 18 * d, r.bottom - 14 * d)
+            if (tr.left > g.right + 6 * d) {
+                Paintwork.well(cv, tr, 8 * d)
+                p.color = th.accent; cv.drawRoundRect(RectF(tr.left + 3 * d, tr.top + tr.height() * 0.4f, tr.right - 3 * d, tr.bottom - 3 * d), 6 * d, 6 * d, p)
+            }
+            p.textAlign = Paint.Align.LEFT; p.color = th.ink; p.textSize = 15 * resources.displayMetrics.scaledDensity
+            cv.drawText(th.name, r.left + 16 * d, r.bottom - 16 * d, p)
+            Look.t = keep; Look.face = kf; Look.bold = kb
+        }
+    }
+}

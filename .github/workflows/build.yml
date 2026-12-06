@@ -49,6 +49,7 @@ jobs:
           cp cuerda/build/outputs/apk/debug/cuerda-debug.apk cuerda.apk
           cp suma/build/outputs/apk/debug/suma-debug.apk suma.apk
           cp cuenta/build/outputs/apk/debug/cuenta-debug.apk cuenta.apk
+          cp foco/build/outputs/apk/debug/foco-debug.apk foco.apk
 
       - uses: actions/upload-artifact@v4
         with:
@@ -63,6 +64,7 @@ jobs:
             cuerda.apk
             suma.apk
             cuenta.apk
+            foco.apk
 
       - name: Publish as a release (easy to download on the phone)
         uses: softprops/action-gh-release@v2
@@ -79,4 +81,5 @@ jobs:
             cuerda.apk
             suma.apk
             cuenta.apk
+            foco.apk
           make_latest: true
