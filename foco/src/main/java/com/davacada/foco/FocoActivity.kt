@@ -434,7 +434,7 @@ class FocoActivity : Activity() {
         val readout = text("", 13f, t.sub, true).apply { gravity = Gravity.CENTER }
         fun say() { readout.text = "Hue ${(hue * 360).toInt()}°   ·   Saturation ${(sat * 100).toInt()}%" }
         val wheel = ColorWheel(this).apply {
-            set(hue, sat); contentDescription = "Colour wheel"
+            set(this@FocoActivity.hue, this@FocoActivity.sat); contentDescription = "Colour wheel"
             onChange = { h, s -> hue = h; sat = s; say(); congo.hueSat(h, s) }
         }
         say()
@@ -475,7 +475,7 @@ class FocoActivity : Activity() {
         val t = Look.t
         val v = col().apply { setPadding(dp(12), dp(2), dp(12), dp(6)) }
         val pad = XYPad(this).apply {
-            set(pan, tilt); fine = this@FocoActivity.fine; contentDescription = "Pan and tilt"
+            set(this@FocoActivity.pan, this@FocoActivity.tilt); fine = this@FocoActivity.fine; contentDescription = "Pan and tilt"
             onChange = { p, tl -> pan = p; tilt = tl; congo.panTilt(p, tl) }
         }
         val controls = col()

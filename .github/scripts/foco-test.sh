@@ -8,7 +8,7 @@ s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 7000));
 out = open("/tmp/osc.log", "w")
 def rs(b, i):
     e = b.index(b"\0", i); v = b[i:e].decode(); i = e + 1; i += (4 - i % 4) % 4; return v, i
-import time; end = time.time() + 900
+import time; end = time.time() + 400
 while time.time() < end:
     try: b, a = s.recvfrom(4096)
     except socket.timeout: continue
@@ -19,12 +19,11 @@ while time.time() < end:
         elif t == "s": v, i = rs(b, i); args.append(v)
     out.write(addr + " " + " ".join(map(str, args)) + "\n"); out.flush()
 PY
-python3 /tmp/osc_listen.py &
+python3 /tmp/osc_listen.py >/dev/null 2>&1 &
+LP=$!
 P=com.davacada.foco/.FocoActivity
 shot() { sleep 4; adb exec-out screencap -p > $1.png; }
-for th in clay clay-night stage neon paper console; do
-  adb shell am start -S -n $P --es theme $th --es tab cues --ez demo true --es host 10.0.2.2 >/dev/null; shot f_${th}_cues
-done
+adb shell am start -S -n $P --es theme paper --es tab colour --ez demo true --es host 10.0.2.2 >/dev/null; shot f_paper_colour
 adb shell am start -S -n $P --es theme clay --es tab faders --ez demo true --es host 10.0.2.2 >/dev/null; shot f_clay_faders
 adb shell am start -S -n $P --es theme clay --es tab select --ez demo true --es host 10.0.2.2 >/dev/null; shot f_clay_select
 adb shell am start -S -n $P --es theme clay --es tab colour --ez demo true --es host 10.0.2.2 >/dev/null; shot f_clay_colour
@@ -32,9 +31,9 @@ adb shell am start -S -n $P --es theme clay --es tab move --ez demo true --es ho
 adb shell am start -S -n $P --es theme neon --es tab move --ez demo true --es host 10.0.2.2 >/dev/null; shot f_neon_move
 adb shell am start -S -n $P --es theme clay --es tab cues --ez demo true --es host 10.0.2.2 --ez settings true >/dev/null; shot f_clay_settings
 # the console messages
-adb shell am start -S -n $P --es theme clay --es tab cues --es host 10.0.2.2 --es press "go;back;master:3:0.5;colour:0.6:1;pantilt:0.3:0.7;select:5;page:2;macro:901;goto:4:2;level:0.75;refresh" >/dev/null; sleep 5
+adb shell am start -S -n $P --es theme clay --es tab cues --es host 10.0.2.2 --es press "'go;back;master:3:0.5;colour:0.6:1;pantilt:0.3:0.7;select:5;page:2;macro:901;goto:4:2;level:0.75;refresh'" >/dev/null; sleep 5
 # real taps on GO (big green key) in the app
 adb shell input tap 800 900; sleep 2
-echo "=== OSC received ==="; cat /tmp/osc.log; echo "=== end ==="
+kill $LP 2>/dev/null; echo "=== OSC received ==="; cat /tmp/osc.log; echo "=== end ==="
 for f in f_*.png; do ffmpeg -loglevel error -i $f -vf "scale=-2:900" -y s_$f; echo "BEGIN-$f"; base64 -w0 s_$f; echo; echo "END-$f"; done
 adb logcat -d | grep -E "FATAL|AndroidRuntime: (E|at|Caused)" | head -30
