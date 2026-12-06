@@ -39,6 +39,9 @@ echo "MARK drag-up" >> /tmp/osc.log
 adb shell input swipe 300 1700 302 1300 500; sleep 2
 echo "MARK channels" >> /tmp/osc.log
 adb shell am start -S -n $P --es theme clay --es tab select --es host 10.0.2.2 --es press "'ch:5;ch:45;ch:7;ch:5'" >/dev/null; sleep 4
+echo "MARK group-fader" >> /tmp/osc.log
+adb shell am start -S -n $P --es theme clay --es tab faders --ez demo true --es host 10.0.2.2 --es press "'gfader:0:0.5;gfader:0:0.7'" >/dev/null; sleep 4
+adb exec-out screencap -p > f_group_faders.png
 echo "MARK end" >> /tmp/osc.log
 # the update button: check GitHub, then try installing (Foco needs "install unknown apps" first)
 adb shell appops set com.davacada.foco REQUEST_INSTALL_PACKAGES allow

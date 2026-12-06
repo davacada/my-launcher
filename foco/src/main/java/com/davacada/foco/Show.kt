@@ -6,7 +6,10 @@ import android.content.SharedPreferences
 class Cue(var step: Int, var name: String)
 
 /** A group of channels, named on the phone. */
-class Group(var name: String, val channels: MutableList<Int>)
+class Group(var name: String, val channels: MutableList<Int>, val id: Long = System.nanoTime()) {
+    /** Its level when it's on a fader (0–1). */
+    var level = 0f
+}
 
 /** What Foco remembers between uses: the console, the theme, the macro numbers, cue names and saved positions. */
 class Show(private val p: SharedPreferences) {
@@ -27,6 +30,9 @@ class Show(private val p: SharedPreferences) {
     val groups = ArrayList<Group>()
     /** Names given to master faders on the phone, by "page:master". */
     val masterNames = HashMap<String, String>()
+    /** Faders given a group instead of a console master, by "page:master" → group id. */
+    val faderGroups = HashMap<String, Long>()
+    fun groupOn(page: Int, x: Int): Group? = faderGroups["$page:$x"]?.let { id -> groups.firstOrNull { it.id == id } }
     var masterPage = p.getInt("mPage", 1)
     var selectPage = p.getInt("sPage", 1)
     var tab = p.getString("tab", "cues") ?: "cues"
@@ -45,8 +51,10 @@ class Show(private val p: SharedPreferences) {
         cues.sortBy { it.step }
         p.getString("chNames", null)?.lines()?.forEach { l -> val t = l.split('\t'); t.getOrNull(0)?.toIntOrNull()?.let { n -> t.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { channelNames[n] = it } } }
         p.getString("groups", null)?.lines()?.forEach { l ->
-            val t = l.split('\t'); if (t.size == 2) groups.add(Group(t[0], t[1].split(',').mapNotNull { it.toIntOrNull() }.toMutableList()))
+            val t = l.split('\t')
+            if (t.size >= 2) groups.add(Group(t[0], t[1].split(',').mapNotNull { it.toIntOrNull() }.toMutableList(), t.getOrNull(2)?.toLongOrNull() ?: (System.nanoTime() + groups.size)).apply { level = t.getOrNull(3)?.toFloatOrNull() ?: 0f })
         }
+        p.getString("faderGroups", null)?.lines()?.forEach { l -> val t = l.split('\t'); if (t.size == 2) t[1].toLongOrNull()?.let { faderGroups[t[0]] = it } }
         p.getString("mNames", null)?.lines()?.forEach { l -> val t = l.split('\t'); if (t.size == 2 && t[1].isNotBlank()) masterNames[t[0]] = t[1] }
     }
 
@@ -59,7 +67,8 @@ class Show(private val p: SharedPreferences) {
             .putInt("mRec", macroRecord).putInt("mUpd", macroUpdate).putInt("mGrp", macroGroup).putInt("mClr", macroClear)
             .putInt("beamPage2", beamPage).putInt("chPages", channelPages)
             .putString("chNames", channelNames.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}\t${clean(it.value)}" })
-            .putString("groups", groups.joinToString("\n") { "${clean(it.name)}\t${it.channels.joinToString(",")}" })
+            .putString("groups", groups.joinToString("\n") { "${clean(it.name)}\t${it.channels.joinToString(",")}\t${it.id}\t${it.level}" })
+            .putString("faderGroups", faderGroups.entries.joinToString("\n") { "${it.key}\t${it.value}" })
             .putString("mNames", masterNames.entries.joinToString("\n") { "${it.key}\t${clean(it.value)}" }).putInt("mPage", masterPage).putInt("sPage", selectPage).putString("tab", tab)
             .putFloat("fade", fadeTime ?: -1f)
             .putString("cues", cues.joinToString("\n") { "${it.step}\t${it.name.replace('\t', ' ').replace('\n', ' ')}" })

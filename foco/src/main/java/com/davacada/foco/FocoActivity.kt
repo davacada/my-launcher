@@ -260,13 +260,15 @@ class FocoActivity : Activity() {
         val sw = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 24
         val stripW = if (n * 66 <= sw) (sw / n).toInt() else 66
         for (x in 1..n) {
+            val g = show.groupOn(page, x)
+            if (g != null) { strips.addView(groupStrip(page, x, g), LinearLayout.LayoutParams(dp(stripW), -1)); continue }
             val s = col().apply { gravity = Gravity.CENTER_HORIZONTAL }
-            // the name: tap to rename it on the phone
+            // the name: tap to rename it or give the fader a group
             val name = text(masterName(page, x), 12.5f, t.ink, true).apply {
                 gravity = Gravity.CENTER; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f)
-                setPadding(dp(2), dp(4), dp(2), dp(4)); contentDescription = "Rename master $x"
+                setPadding(dp(2), dp(4), dp(2), dp(4)); contentDescription = "Master $x options"
                 background = GradientDrawable().apply { cornerRadius = dpf(10f); setColor(Look.alpha(t.track, if (t.dark) 0.8f else 0.7f)) }
-                setOnClickListener { renameMaster(page, x) }
+                setOnClickListener { faderMenu(page, x) }
             }
             s.addView(name, LinearLayout.LayoutParams(-1, dp(40)).apply { setMargins(dp(3), dp(6), dp(3), 0) })
             val pct = text("${((masterLevel[x] ?: 0f) * 100).toInt()}%", 12f, t.sub).apply { gravity = Gravity.CENTER }
@@ -291,6 +293,66 @@ class FocoActivity : Activity() {
 
     private fun masterName(page: Int, x: Int) =
         show.masterNames["$page:$x"] ?: masterLabel[x]?.takeIf { it.isNotBlank() } ?: "Master $x"
+
+    /** A fader that holds a group: moving it selects the group's channels and sets their level. */
+    private fun groupStrip(page: Int, x: Int, g: Group): View {
+        val t = Look.t
+        val s = col().apply { gravity = Gravity.CENTER_HORIZONTAL }
+        val name = text(g.name, 12.5f, t.onAccent, true).apply {
+            gravity = Gravity.CENTER; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f)
+            setPadding(dp(2), dp(4), dp(2), dp(4)); contentDescription = "Group fader ${g.name}, options"
+            background = GradientDrawable().apply { cornerRadius = dpf(10f); setColor(t.accent) }
+            setOnClickListener { faderMenu(page, x) }
+        }
+        s.addView(name, LinearLayout.LayoutParams(-1, dp(40)).apply { setMargins(dp(3), dp(6), dp(3), 0) })
+        val pct = text("${(g.level * 100).toInt()}%", 12f, t.accent, true).apply { gravity = Gravity.CENTER }
+        s.addView(pct, lp(top = 4))
+        var before = g.level
+        val fd = Fader(this, slim = true).apply {
+            value = g.level; contentDescription = "Group ${g.name} level"
+            onChange = { lv -> groupLevel(g, lv); pct.text = "${(lv * 100).toInt()}%" }
+        }
+        s.addView(fd, LinearLayout.LayoutParams(-1, 0, 1f))
+        s.addView(key("Flash", size = 12f).apply {
+            pressDelay = 90
+            onDown = { before = g.level; groupLevel(g, 1f); fd.value = 1f; pct.text = "100%" }
+            onUp = { groupLevel(g, before); fd.value = before; pct.text = "${(before * 100).toInt()}%" }
+        }, lp(h = dp(50)))
+        s.addView(key("Select", size = 12f, role = Key.Role.QUIET).apply { pressDelay = 90; onTap = { selectQuiet(g.channels) } }, lp(h = dp(46)))
+        s.addView(text("G · $x", 11f, t.accent, true).apply { gravity = Gravity.CENTER }, lp(top = 2))
+        return s
+    }
+
+    /** Select the group on the console (if it isn't already) and set its level. */
+    private fun groupLevel(g: Group, v: Float) {
+        if (selected != g.channels.toSet()) selectQuiet(g.channels)
+        g.level = v; intensity = v
+        congo.intensity(v)
+    }
+
+    /** Select channels on the console without rebuilding the screen (so a drag isn't interrupted). */
+    private fun selectQuiet(list: List<Int>) {
+        selected.clear(); selected.addAll(list.filter { it in 1..show.maxChannel }); resync()
+    }
+
+    private fun faderMenu(page: Int, x: Int) {
+        val g = show.groupOn(page, x)
+        val opts = ArrayList<Pair<String, () -> Unit>>()
+        opts.add("Rename" to { if (g != null) editGroup(g) else renameMaster(page, x) })
+        if (show.groups.isEmpty()) opts.add("Give it a group… (make groups on the Select tab first)" to { show.tab = "select"; build() })
+        else opts.add((if (g == null) "Give it a group…" else "Change the group…") to { pickGroup(page, x) })
+        if (g != null) opts.add("Back to console master $x" to { show.faderGroups.remove("$page:$x"); show.save(); showTab() })
+        dialog().setTitle(if (g != null) "Fader $x · ${g.name}" else "Fader $x · ${masterName(page, x)}")
+            .setItems(opts.map { it.first }.toTypedArray()) { _, i -> opts[i].second() }.show()
+    }
+
+    private fun pickGroup(page: Int, x: Int) {
+        val gs = show.groups.toList()
+        dialog().setTitle("Fader $x controls…")
+            .setItems(gs.map { "${it.name}   ·   ${ranges(it.channels.sorted())}" }.toTypedArray()) { _, i ->
+                show.faderGroups["$page:$x"] = gs[i].id; show.save(); showTab()
+            }.setNegativeButton("Cancel", null).show()
+    }
 
     private fun renameMaster(page: Int, x: Int) {
         askName("Name master $x", show.masterNames["$page:$x"] ?: masterLabel[x] ?: "", masterLabel[x]?.takeIf { it.isNotBlank() }?.let { "Use the console's name" }) { nm ->
@@ -578,7 +640,7 @@ class FocoActivity : Activity() {
                     when (i) {
                         0 -> if (selected.isNotEmpty()) { g.channels.clear(); g.channels.addAll(selected.sorted()); show.save(); showTab() }
                         1 -> { selectChannels(g.channels); congo.macro(show.macroGroup) }
-                        2 -> { show.groups.remove(g); show.save(); showTab() }
+                        2 -> { show.groups.remove(g); show.faderGroups.values.removeAll { it == g.id }; show.save(); showTab() }
                     }
                 }.show()
             }
@@ -878,6 +940,8 @@ class FocoActivity : Activity() {
         show.groups.add(Group("Front wash", mutableListOf(1, 2, 3))); show.groups.add(Group("LED bar", mutableListOf(9, 10, 11, 12)))
         show.groups.add(Group("Movers", mutableListOf(13, 14, 15, 16))); show.groups.add(Group("Choir", mutableListOf(41, 42, 43, 44, 45)))
         show.masterNames["1:4"] = "LED bar stage left"
+        show.faderGroups.clear(); show.faderGroups["1:5"] = show.groups[0].id; show.groups[0].level = 0.6f
+        show.faderGroups["1:6"] = show.groups[2].id; show.groups[2].level = 0.35f
         selected.addAll(listOf(9, 10, 11, 12, 13, 14))
         lastCue = 3; intensity = 0.75f; hue = 0.085f; sat = 0.9f; pan = 0.62f; tilt = 0.4f
         show.spots[0] = 0.5f to 0.5f; show.spots[1] = 0.62f to 0.4f; show.spots[4] = 0.2f to 0.7f
@@ -901,6 +965,7 @@ class FocoActivity : Activity() {
                 "refresh" -> congo.refresh()
                 "ch" -> toggleChannel(a[1].toInt())
                 "clear" -> clearSelection()
+                "gfader" -> show.groups.getOrNull(a[1].toInt())?.let { groupLevel(it, a[2].toFloat()) }
             }
         }
     }
