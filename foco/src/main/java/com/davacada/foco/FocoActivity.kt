@@ -387,16 +387,34 @@ class FocoActivity : Activity() {
             }
             grid.addView(rw, lp())
         }
-        v.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(grid) }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
+        // the keys, and beside them a tall level fader for whatever is selected
+        val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        body.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(grid) }, LinearLayout.LayoutParams(0, -1, 1f))
+        body.addView(levelColumn(), LinearLayout.LayoutParams(dp(78), -1).apply { marginStart = dp(4) })
+        v.addView(body, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) })
 
         v.addView(row(
-            key("Record group", size = 14f, role = Key.Role.ACCENT).apply { onTap = { confirmMacro("Record group", "Record the selected lights as a group (Congo macro ${show.macroGroup})?", show.macroGroup) } } to 1.3f,
+            key("Record group", size = 14f, role = Key.Role.ACCENT).apply { onTap = { confirmMacro("Record group", "Record the selected lights as a group (Congo macro ${show.macroGroup})?", show.macroGroup) } } to 1.4f,
             key("Clear", size = 14f).apply { onTap = { congo.macro(show.macroClear) } } to 1f,
-            key("Full", size = 14f).apply { onTap = { setIntensity(1f) } } to 0.8f,
-            key("Out", size = 14f).apply { onTap = { setIntensity(0f) } } to 0.8f,
             h = 58), lp(top = 4))
-        v.addView(levelRow(), lp(h = dp(56)))
         return v
+    }
+
+    /** Full on top, the level fader standing up, Out at the bottom, and the level as a number. */
+    private fun levelColumn(): View {
+        val t = Look.t
+        val c = col().apply { gravity = Gravity.CENTER_HORIZONTAL }
+        val lt = text("${(intensity * 100).toInt()}%", 15f, t.ink, true).apply { gravity = Gravity.CENTER }
+        val fd = Fader(this).apply {
+            value = intensity; contentDescription = "Intensity"
+            onChange = { lv -> intensity = lv; lt.text = "${(lv * 100).toInt()}%"; congo.intensity(lv) }
+        }
+        c.addView(text("LEVEL", 11f, t.sub, true).apply { gravity = Gravity.CENTER; letterSpacing = 0.12f }, lp(top = 4))
+        c.addView(lt, lp(top = 3))
+        c.addView(key("Full", size = 13f).apply { onTap = { intensity = 1f; fd.value = 1f; lt.text = "100%"; congo.intensity(1f) } }, lp(h = dp(52), top = 4))
+        c.addView(fd, LinearLayout.LayoutParams(-1, 0, 1f))
+        c.addView(key("Out", size = 13f).apply { onTap = { intensity = 0f; fd.value = 0f; lt.text = "0%"; congo.intensity(0f) } }, lp(h = dp(52)))
+        return c
     }
 
     private fun confirmMacro(title: String, msg: String, n: Int) {

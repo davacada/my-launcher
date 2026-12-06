@@ -23,6 +23,7 @@ python3 /tmp/osc_listen.py >/dev/null 2>&1 &
 LP=$!
 P=com.davacada.foco/.FocoActivity
 shot() { sleep 4; adb exec-out screencap -p > $1.png; }
+adb shell am start -S -n $P --es theme neon --es tab select --ez demo true --es host 10.0.2.2 >/dev/null; shot f_neon_select
 adb shell am start -S -n $P --es theme paper --es tab colour --ez demo true --es host 10.0.2.2 >/dev/null; shot f_paper_colour
 adb shell am start -S -n $P --es theme clay --es tab faders --ez demo true --es host 10.0.2.2 >/dev/null; shot f_clay_faders
 adb shell am start -S -n $P --es theme clay --es tab select --ez demo true --es host 10.0.2.2 >/dev/null; shot f_clay_select
