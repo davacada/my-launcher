@@ -37,6 +37,8 @@ class FocoActivity : Activity() {
     private lateinit var show: Show
     private lateinit var link: OscLink
     private lateinit var congo: Congo
+    private lateinit var updater: Updater
+    private var updateKey: Key? = null
     private lateinit var root: FrameLayout
     private lateinit var content: FrameLayout
     private lateinit var status: TextView
@@ -76,6 +78,7 @@ class FocoActivity : Activity() {
         link = OscLink({ a, v -> onConsole(a, v) }, { updateStatus() })
         link.configure(show.host, show.sendPort, show.listenPort)
         congo = Congo(link)
+        updater = Updater(this) { showUpdate() }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         root = FrameLayout(this)
         setContentView(root)
@@ -90,6 +93,26 @@ class FocoActivity : Activity() {
         if (show.host.isNotEmpty()) congo.refresh()
         intent?.getStringExtra("press")?.let { root.postDelayed({ testPress(it) }, 1500) }
         if (intent?.getBooleanExtra("settings", false) == true) root.post { openSettings() }
+        if (intent?.getBooleanExtra("update", false) == true) root.post { openSettings(); root.postDelayed({ if (updater.step == Updater.Step.AVAILABLE) updater.install() }, 6000) }
+    }
+
+    override fun onNewIntent(i: android.content.Intent) {
+        super.onNewIntent(i)
+        if (i.action == Updater.ACTION_INSTALLED) updater.onResult(i)
+    }
+
+    private fun showUpdate() {
+        val k = updateKey ?: return
+        val st = updater.step
+        k.label = when (st) {
+            Updater.Step.AVAILABLE -> "Update to build ${updater.newBuild}"
+            Updater.Step.DOWNLOADING, Updater.Step.INSTALLING, Updater.Step.CHECKING -> "Updating Foco"
+            else -> "Check for updates"
+        }
+        if (st == Updater.Step.CHECKING) k.label = "Checking…"
+        k.role = if (st == Updater.Step.AVAILABLE) Key.Role.ACCENT else Key.Role.NORMAL
+        k.sub = updater.message.ifEmpty { "You have build ${updater.installed}" }
+        k.invalidate()
     }
 
     override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); build() }
@@ -564,6 +587,17 @@ class FocoActivity : Activity() {
             r.addView(e, LinearLayout.LayoutParams(dp(if (number) 110 else 190), -2))
             v.addView(r, lp(top = 10)); return e
         }
+
+        section("App")
+        v.addView(text("Foco ${updater.versionName}  ·  build ${updater.installed}", 15f, t.ink, true), lp(top = 8))
+        val uk = key("Check for updates", size = 15f).apply {
+            onTap = { if (updater.step == Updater.Step.AVAILABLE || updater.step == Updater.Step.FAILED && updater.newBuild > updater.installed) updater.install() else updater.check() }
+        }
+        updateKey = uk
+        v.addView(row(uk to 1f, h = 64), lp(top = 6))
+        note("Finds the newest Foco on your GitHub releases and installs it over this one — your cues, positions and settings stay.")
+        showUpdate()
+        if (updater.step == Updater.Step.IDLE) updater.check()
 
         section("Console")
         val ip = field("Congo IP address", show.host, false, "192.168.1.10")

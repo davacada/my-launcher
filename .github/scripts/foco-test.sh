@@ -31,6 +31,10 @@ adb shell am start -S -n $P --es theme clay --es tab colour --ez demo true --es 
 adb shell am start -S -n $P --es theme clay --es tab move --ez demo true --es host 10.0.2.2 >/dev/null; shot f_clay_move
 adb shell am start -S -n $P --es theme neon --es tab move --ez demo true --es host 10.0.2.2 >/dev/null; shot f_neon_move
 adb shell am start -S -n $P --es theme clay --es tab cues --ez demo true --es host 10.0.2.2 --ez settings true >/dev/null; shot f_clay_settings
+# the update button: check GitHub, then try installing (Foco needs "install unknown apps" first)
+adb shell appops set com.davacada.foco REQUEST_INSTALL_PACKAGES allow
+adb shell am start -S -n $P --es theme clay --ez update true >/dev/null; sleep 5; adb exec-out screencap -p > f_upd1.png; sleep 25; adb exec-out screencap -p > f_upd2.png
+adb shell input keyevent KEYCODE_BACK; sleep 1
 # the console messages
 adb shell am start -S -n $P --es theme clay --es tab cues --es host 10.0.2.2 --es press "'go;back;master:3:0.5;colour:0.6:1;pantilt:0.3:0.7;select:5;page:2;macro:901;goto:4:2;level:0.75;refresh'" >/dev/null; sleep 5
 # real taps on GO (big green key) in the app
