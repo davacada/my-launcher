@@ -92,6 +92,11 @@ class FocoActivity : Activity() {
         if (show.host.isNotEmpty()) congo.refresh()
         intent?.getStringExtra("press")?.let { root.postDelayed({ testPress(it) }, 1500) }
         if (intent?.getBooleanExtra("settings", false) == true) root.post { openSettings() }
+        when (intent?.getStringExtra("open")) {
+            "group" -> root.postDelayed({ newGroup() }, 800)
+            "cue" -> root.postDelayed({ editCue(null) }, 800)
+            "name" -> root.postDelayed({ renameMaster(1, 2) }, 800)
+        }
         if (intent?.getBooleanExtra("update", false) == true) root.post { openSettings(); root.postDelayed({ if (updater.step == Updater.Step.AVAILABLE) updater.install() }, 6000) }
     }
 
@@ -453,9 +458,9 @@ class FocoActivity : Activity() {
 
     private fun editCue(c: Cue?) {
         val box = col().apply { setPadding(dp(22), dp(8), dp(22), 0) }
-        val num = EditText(this).apply { hint = "Step number"; inputType = InputType.TYPE_CLASS_NUMBER; setText(c?.step?.toString() ?: ((show.cues.maxOfOrNull { it.step } ?: 0) + 1).toString()) }
-        val name = EditText(this).apply { hint = "Name (e.g. Opening wash)"; setText(c?.name ?: ""); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
-        box.addView(num); box.addView(name)
+        val num = input().apply { hint = "Step number"; inputType = InputType.TYPE_CLASS_NUMBER; setText(c?.step?.toString() ?: ((show.cues.maxOfOrNull { it.step } ?: 0) + 1).toString()) }
+        val name = input().apply { hint = "Name (e.g. Opening wash)"; setText(c?.name ?: ""); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        box.addView(num); box.addView(name, lp(top = 10))
         val d = dialog().setTitle(if (c == null) "Name a cue" else "Cue ${c.step}").setView(box)
             .setPositiveButton("Save") { _, _ ->
                 val st = num.text.toString().toIntOrNull() ?: return@setPositiveButton
@@ -612,7 +617,7 @@ class FocoActivity : Activity() {
     private fun newGroup() {
         if (selected.isEmpty()) { toast("Select the channels first, then make the group."); return }
         val box = col().apply { setPadding(dp(22), dp(8), dp(22), 0) }
-        val name = EditText(this).apply { hint = "Name (e.g. Front wash)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        val name = input().apply { hint = "Name (e.g. Front wash)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
         box.addView(name)
         dialog().setTitle("New group").setMessage("Channels " + ranges(selected.sorted())).setView(box)
             .setPositiveButton("Save") { _, _ -> addGroup(name.text.toString(), false) }
@@ -629,7 +634,7 @@ class FocoActivity : Activity() {
 
     private fun editGroup(g: Group) {
         val box = col().apply { setPadding(dp(22), dp(8), dp(22), 0) }
-        val name = EditText(this).apply { setText(g.name); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        val name = input().apply { setText(g.name); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
         box.addView(name)
         dialog().setTitle("Group").setMessage("Channels " + ranges(g.channels.sorted()))
             .setView(box)
@@ -651,7 +656,7 @@ class FocoActivity : Activity() {
 
     /** A name to type; [clearLabel] adds a button that clears it (calls back with null). */
     private fun askName(title: String, start: String, clearLabel: String?, done: (String?) -> Unit) {
-        val e = EditText(this).apply { setText(start); hint = "Name"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; setSelection(start.length) }
+        val e = input().apply { setText(start); hint = "Name"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; setSelection(start.length) }
         val box = FrameLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(e) }
         val d = dialog().setTitle(title).setView(box).setPositiveButton("Save") { _, _ -> done(e.text.toString()) }.setNegativeButton("Cancel", null)
         if (clearLabel != null) d.setNeutralButton(clearLabel) { _, _ -> done(null) }
@@ -813,12 +818,11 @@ class FocoActivity : Activity() {
         fun field(label: String, value: String, number: Boolean, hint: String = ""): EditText {
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             r.addView(text(label, 15f, t.ink, true), LinearLayout.LayoutParams(0, -2, 1f))
-            val e = EditText(this).apply {
-                setText(value); this.hint = hint; setTextColor(t.ink); setHintTextColor(t.sub); typeface = Look.bold; textSize = 16f
+            val e = input().apply {
+                setText(value); this.hint = hint; typeface = Look.bold; textSize = 16f
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL; setSingleLine()
                 inputType = if (number) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                background = GradientDrawable().apply { cornerRadius = dpf(12f); setColor(t.track) }
-                setPadding(dp(14), dp(10), dp(14), dp(10))
+                styleBox(this, onPage = true)
             }
             r.addView(e, LinearLayout.LayoutParams(dp(if (number) 110 else 190), -2))
             v.addView(r, lp(top = 10)); return e
@@ -913,17 +917,42 @@ class FocoActivity : Activity() {
 
     // ---------------------------------------------------------------- dialogs
 
+    /** A text box that's easy to see: clear text, a filled background and an outline that lights up while typing. */
+    private fun input(): EditText = EditText(this).also { styleBox(it, onPage = false) }
+
+    /**
+     * [onPage]: on Foco's own screens, in the theme's colours. Otherwise inside a pop-up, which is light or dark with the theme.
+     */
+    private fun styleBox(e: EditText, onPage: Boolean) {
+        val t = Look.t
+        val dark = t.dark
+        val ink = if (onPage) t.ink else if (dark) 0xFFF4F4F4.toInt() else 0xFF1C1C1E.toInt()
+        val fill = if (onPage) (if (t.style == KeyStyle.CLAY && !dark) 0xFFFAF5F0.toInt() else Look.mix(t.bg, if (dark) Color.WHITE else Color.BLACK, if (dark) 0.08f else 0.04f))
+            else if (dark) 0xFF2C2C30.toInt() else 0xFFF3F0EC.toInt()
+        val edge = if (onPage) Look.alpha(t.ink, if (dark) 0.35f else 0.28f) else if (dark) 0x80FFFFFF.toInt() else 0x66000000
+        val focus = if (t.id == "paper") 0xFF16161A.toInt() else t.accent
+        e.setTextColor(ink); e.setHintTextColor(Look.alpha(ink, 0.45f)); e.highlightColor = Look.alpha(focus, 0.35f)
+        fun shape(c: Int, w: Float) = GradientDrawable().apply { cornerRadius = dpf(12f); setColor(fill); setStroke(dp(1) + (w * resources.displayMetrics.density).toInt(), c) }
+        e.background = android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), shape(focus, 1.2f))
+            addState(intArrayOf(), shape(edge, 0.3f))
+        }
+        e.setPadding(dp(14), dp(12), dp(14), dp(12))
+        e.textSize = 17f
+        if (Build.VERSION.SDK_INT >= 29) e.textCursorDrawable = GradientDrawable().apply { setColor(focus); setSize(dp(2), dp(20)) }
+    }
+
     private fun dialog() = AlertDialog.Builder(this, if (Look.t.dark) android.R.style.Theme_DeviceDefault_Dialog_Alert else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
 
     private fun askNumber(title: String, start: Int, done: (Int) -> Unit) {
-        val e = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(start.toString()); selectAll() }
+        val e = input().apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(start.toString()); selectAll() }
         val box = FrameLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(e) }
         dialog().setTitle(title).setView(box).setPositiveButton("OK") { _, _ -> e.text.toString().toIntOrNull()?.let(done) }.setNegativeButton("Cancel", null).show()
         e.requestFocus()
     }
 
     private fun askText(title: String, msg: String, start: String, done: (String) -> Unit) {
-        val e = EditText(this).apply { setText(start); hint = "Name"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        val e = input().apply { setText(start); hint = "Name"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
         val box = FrameLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(e) }
         dialog().setTitle(title).setMessage(msg).setView(box).setPositiveButton("Record") { _, _ -> done(e.text.toString()) }.setNegativeButton("Cancel", null).show()
     }

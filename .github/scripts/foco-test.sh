@@ -43,6 +43,13 @@ echo "MARK group-fader" >> /tmp/osc.log
 adb shell am start -S -n $P --es theme clay --es tab faders --ez demo true --es host 10.0.2.2 --es press "'gfader:0:0.5;gfader:0:0.7'" >/dev/null; sleep 4
 adb exec-out screencap -p > f_group_faders.png
 echo "MARK end" >> /tmp/osc.log
+# text boxes in pop-ups and settings, light and dark
+for th in clay neon; do
+  adb shell am start -S -n $P --es theme $th --es tab select --ez demo true --es open group >/dev/null; sleep 3; adb shell input text "Front"; sleep 1; adb exec-out screencap -p > f_box_${th}_group.png
+  adb shell am start -S -n $P --es theme $th --es tab cues --ez demo true --es open cue >/dev/null; sleep 4; adb exec-out screencap -p > f_box_${th}_cue.png
+done
+adb shell am start -S -n $P --es theme paper --es tab faders --ez demo true --es open name >/dev/null; sleep 4; adb exec-out screencap -p > f_box_paper_name.png
+adb shell am start -S -n $P --es theme console --ez settings true >/dev/null; sleep 4; adb exec-out screencap -p > f_box_console_settings.png
 # the update button: check GitHub, then try installing (Foco needs "install unknown apps" first)
 adb shell appops set com.davacada.foco REQUEST_INSTALL_PACKAGES allow
 adb shell am start -S -n $P --es theme clay --ez update true >/dev/null; sleep 5; adb exec-out screencap -p > f_upd1.png; sleep 25; adb exec-out screencap -p > f_upd2.png
