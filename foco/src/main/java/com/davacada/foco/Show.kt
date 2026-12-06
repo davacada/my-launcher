@@ -11,6 +11,12 @@ class Group(var name: String, val channels: MutableList<Int>, val id: Long = Sys
     var level = 0f
 }
 
+/**
+ * A look: what a set of channels should do — level, colour, where moving heads point.
+ * Anything left null is left alone when the look is recalled.
+ */
+class Preset(var name: String, val channels: MutableList<Int>, var level: Float?, var colour: Pair<Float, Float>?, var position: Pair<Float, Float>?)
+
 /** What Foco remembers between uses: the console, the theme, the macro numbers, cue names and saved positions. */
 class Show(private val p: SharedPreferences) {
     var host = p.getString("host", "") ?: ""
@@ -22,6 +28,8 @@ class Show(private val p: SharedPreferences) {
     var macroUpdate = p.getInt("mUpd", 902)
     var macroGroup = p.getInt("mGrp", 903)
     var macroClear = p.getInt("mClr", 904)
+    var macroPreset = p.getInt("mPre", 905)
+    val looks = ArrayList<Preset>()
     var beamPage = p.getInt("beamPage2", 5)
     /** How many of the console's 5 direct-select pages hold channels (40 each): 5 → channels 1–200. */
     var channelPages = p.getInt("chPages", 5)
@@ -54,6 +62,11 @@ class Show(private val p: SharedPreferences) {
             val t = l.split('\t')
             if (t.size >= 2) groups.add(Group(t[0], t[1].split(',').mapNotNull { it.toIntOrNull() }.toMutableList(), t.getOrNull(2)?.toLongOrNull() ?: (System.nanoTime() + groups.size)).apply { level = t.getOrNull(3)?.toFloatOrNull() ?: 0f })
         }
+        p.getString("looks", null)?.lines()?.forEach { l ->
+            val t = l.split('\t')
+            fun pair(x: String?) = x?.split(',')?.takeIf { it.size == 2 }?.let { (a, b) -> (a.toFloatOrNull() ?: return@let null) to (b.toFloatOrNull() ?: return@let null) }
+            if (t.size >= 5) looks.add(Preset(t[0], t[1].split(',').mapNotNull { it.toIntOrNull() }.toMutableList(), t[2].toFloatOrNull(), pair(t[3]), pair(t[4])))
+        }
         p.getString("faderGroups", null)?.lines()?.forEach { l -> val t = l.split('\t'); if (t.size == 2) t[1].toLongOrNull()?.let { faderGroups[t[0]] = it } }
         p.getString("mNames", null)?.lines()?.forEach { l -> val t = l.split('\t'); if (t.size == 2 && t[1].isNotBlank()) masterNames[t[0]] = t[1] }
     }
@@ -64,7 +77,8 @@ class Show(private val p: SharedPreferences) {
         p.edit()
             .putString("host", host).putInt("sendPort", sendPort).putInt("listenPort", listenPort)
             .putString("theme", theme).putInt("masters", masters)
-            .putInt("mRec", macroRecord).putInt("mUpd", macroUpdate).putInt("mGrp", macroGroup).putInt("mClr", macroClear)
+            .putInt("mRec", macroRecord).putInt("mUpd", macroUpdate).putInt("mGrp", macroGroup).putInt("mClr", macroClear).putInt("mPre", macroPreset)
+            .putString("looks", looks.joinToString("\n") { k -> "${clean(k.name)}\t${k.channels.joinToString(",")}\t${k.level ?: ""}\t${k.colour?.let { "${it.first},${it.second}" } ?: ""}\t${k.position?.let { "${it.first},${it.second}" } ?: ""}" })
             .putInt("beamPage2", beamPage).putInt("chPages", channelPages)
             .putString("chNames", channelNames.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}\t${clean(it.value)}" })
             .putString("groups", groups.joinToString("\n") { "${clean(it.name)}\t${it.channels.joinToString(",")}\t${it.id}\t${it.level}" })

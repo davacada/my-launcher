@@ -96,6 +96,7 @@ class FocoActivity : Activity() {
             "group" -> root.postDelayed({ newGroup() }, 800)
             "cue" -> root.postDelayed({ editCue(null) }, 800)
             "name" -> root.postDelayed({ renameMaster(1, 2) }, 800)
+            "look" -> root.postDelayed({ hue = 0.62f; sat = 1f; colourTouched = true; saveLook(null) }, 800)
         }
         if (intent?.getBooleanExtra("update", false) == true) root.post { openSettings(); root.postDelayed({ if (updater.step == Updater.Step.AVAILABLE) updater.install() }, 6000) }
     }
@@ -404,6 +405,7 @@ class FocoActivity : Activity() {
             key("↻ Update", size = 15f).apply { onTap = { updateCue() } } to 1f,
             key("＋ Name a cue", size = 14f, role = Key.Role.QUIET).apply { onTap = { editCue(null) } } to 1f,
             h = 58), lp(top = 2))
+        v.addView(looksRow(), lp(top = 4))
 
         // the cue list
         val list = col()
@@ -417,6 +419,99 @@ class FocoActivity : Activity() {
         }
         v.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
         return v
+    }
+
+    // ---------------------------------------------------------------- looks (presets): saved on the phone, put on stage, then recorded into a cue
+
+    private var colourTouched = false
+    private var positionTouched = false
+    private fun sendColour(h: Float, s: Float) { colourTouched = true; congo.hueSat(h, s) }
+    private fun sendPosition(p: Float, t: Float) { positionTouched = true; congo.panTilt(p, t) }
+
+    private fun looksRow(): View {
+        val t = Look.t
+        val wrap = col()
+        wrap.addView(text("LOOKS — tap to put on stage, then ● Record", 11f, t.sub, true).apply { letterSpacing = 0.1f; setPadding(dp(8), 0, 0, 0) }, lp())
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        r.addView(key("＋ Look", if (selected.isEmpty()) "select first" else "${selected.size} ch", role = if (selected.isEmpty()) Key.Role.QUIET else Key.Role.NORMAL, size = 13f).apply {
+            onTap = { saveLook(null) }
+        }, LinearLayout.LayoutParams(dp(96), dp(58)))
+        for (k in show.looks) {
+            val sub = listOfNotNull(k.level?.let { "${(it * 100).toInt()}%" }, k.position?.let { "⌖" }, "${k.channels.size} ch").joinToString(" · ")
+            r.addView(key(k.name, sub, size = 13f).apply {
+                swatch = k.colour?.let { (h, sa) -> Color.HSVToColor(floatArrayOf(h * 360, sa, 1f)) }
+                pressDelay = 60
+                onTap = { applyLook(k) }
+                onLong = { lookMenu(k) }
+            }, LinearLayout.LayoutParams(dp((40 + k.name.length * 8).coerceIn(104, 190)), dp(58)))
+        }
+        if (show.looks.isEmpty()) r.addView(text("Select channels or a group, set level, colour and position, then ＋ Look.", 12.5f, t.sub).apply { setPadding(dp(8), 0, dp(8), 0); maxLines = 2 }, LinearLayout.LayoutParams(dp(250), -2))
+        wrap.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(r) }, lp(top = 2))
+        return wrap
+    }
+
+    /** Put a look on stage: select its channels, then send what it holds. */
+    private fun applyLook(k: Preset) {
+        selectQuiet(k.channels)
+        k.level?.let { intensity = it; congo.intensity(it) }
+        k.colour?.let { (h, sa) -> hue = h; sat = sa; congo.hueSat(h, sa) }
+        k.position?.let { (p, tl) -> pan = p; tilt = tl; congo.panTilt(p, tl) }
+        toast("${k.name} is on stage — ● Record to put it in a cue")
+    }
+
+    /** Save (or, with [old], update) a look from the selected channels and what was last sent to them. */
+    private fun saveLook(old: Preset?) {
+        if (selected.isEmpty() && old == null) { toast("Select channels or a group first (Select tab)."); return }
+        val chans = if (selected.isNotEmpty()) selected.sorted() else old!!.channels.sorted()
+        val dark = Look.t.dark
+        val ink = if (dark) 0xFFF4F4F4.toInt() else 0xFF1C1C1E.toInt()
+        val box = col().apply { setPadding(dp(22), dp(6), dp(22), 0) }
+        val matching = show.groups.firstOrNull { it.channels.sorted() == chans }
+        val name = input().apply {
+            hint = "Name (e.g. Front wash – warm)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setText(old?.name ?: matching?.name?.let { "$it – " } ?: ""); setSelection(text.length)
+        }
+        box.addView(name)
+        fun check(label: String, on: Boolean) = android.widget.CheckBox(this).apply {
+            text = label; isChecked = on; setTextColor(ink); textSize = 15f
+            buttonTintList = android.content.res.ColorStateList.valueOf(if (Look.t.id == "paper") 0xFF16161A.toInt() else Look.t.accent)
+        }
+        val cLevel = check("Level  ${(intensity * 100).toInt()}%", old?.level != null || old == null)
+        val cColour = check("Colour  hue ${(hue * 360).toInt()}°, saturation ${(sat * 100).toInt()}%", old?.colour != null || (old == null && colourTouched))
+        val cPos = check("Position  pan ${(pan * 100).toInt()}%, tilt ${(tilt * 100).toInt()}%", old?.position != null || (old == null && positionTouched))
+        box.addView(cLevel, lp(top = 8)); box.addView(cColour); box.addView(cPos)
+        box.addView(text("Uses what's on stage now: what you last set on the Colour and Move tabs.", 12.5f, Look.alpha(ink, 0.6f)).apply { setLineSpacing(0f, 1.15f) }, lp(top = 6))
+        fun build() = Preset(name.text.toString().trim().ifBlank { matching?.name ?: "Look ${show.looks.size + 1}" }, chans.toMutableList(),
+            intensity.takeIf { cLevel.isChecked }, (hue to sat).takeIf { cColour.isChecked }, (pan to tilt).takeIf { cPos.isChecked })
+        fun store(p: Preset) {
+            if (old != null) { old.name = p.name; old.channels.clear(); old.channels.addAll(p.channels); old.level = p.level; old.colour = p.colour; old.position = p.position }
+            else show.looks.add(p)
+            show.save()
+        }
+        dialog().setTitle(if (old == null) "Save look" else "Update ${old.name}").setMessage("Channels " + ranges(chans)).setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Save") { _, _ -> store(build()); showTab() }
+            .setNeutralButton("Save + Congo preset") { _, _ -> val p = build(); store(p); recordPreset(p) }
+            .setNegativeButton("Cancel", null).show()
+        name.requestFocus()
+    }
+
+    /** Make it a real preset on the console too: put it on stage, then run the record-preset macro. */
+    private fun recordPreset(k: Preset) {
+        applyLook(k)
+        congo.macro(show.macroPreset)
+        toast("Recorded ${k.name} as the next preset on the Congo (macro ${show.macroPreset})")
+        showTab()
+    }
+
+    private fun lookMenu(k: Preset) {
+        val opts = listOf<Pair<String, () -> Unit>>(
+            "Put on stage" to { applyLook(k) },
+            "Update from the stage now" to { if (selected.isEmpty()) selectQuiet(k.channels); saveLook(k) },
+            "Record it as a Congo preset (macro ${show.macroPreset})" to { recordPreset(k) },
+            "Rename" to { askName("Rename look", k.name, null) { n -> if (!n.isNullOrBlank()) { k.name = n.trim(); show.save(); showTab() } } },
+            "Delete" to { show.looks.remove(k); show.save(); showTab() })
+        dialog().setTitle(k.name).setMessage("Channels " + ranges(k.channels.sorted()))
+            .setItems(opts.map { it.first }.toTypedArray()) { _, i -> opts[i].second() }.show()
     }
 
     private fun fmt(f: Float) = if (f % 1f == 0f) f.toInt().toString() else f.toString()
@@ -716,7 +811,7 @@ class FocoActivity : Activity() {
         fun say() { readout.text = "Hue ${(hue * 360).toInt()}°   ·   Saturation ${(sat * 100).toInt()}%" }
         val wheel = ColorWheel(this).apply {
             set(this@FocoActivity.hue, this@FocoActivity.sat); contentDescription = "Colour wheel"
-            onChange = { h, s -> hue = h; sat = s; say(); congo.hueSat(h, s) }
+            onChange = { h, s -> hue = h; sat = s; say(); sendColour(h, s) }
         }
         say()
         if (sideways) {
@@ -743,7 +838,7 @@ class FocoActivity : Activity() {
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for ((name, h, s) in chunk) r.addView(key(name, size = 11.5f).apply {
                 swatch = if (name == "Congo") 0xFF1F1A9E.toInt() else Color.HSVToColor(floatArrayOf(h * 360, if (name == "White") 0f else s, if (name == "UV") 0.85f else 1f))
-                onTap = { hue = h; sat = s; wheel.set(h, s); say(); congo.hueSat(h, s) }
+                onTap = { hue = h; sat = s; wheel.set(h, s); say(); sendColour(h, s) }
             }, LinearLayout.LayoutParams(0, dp(54), 1f))
             g.addView(r)
         }
@@ -757,12 +852,12 @@ class FocoActivity : Activity() {
         val v = col().apply { setPadding(dp(12), dp(2), dp(12), dp(6)) }
         val pad = XYPad(this).apply {
             set(this@FocoActivity.pan, this@FocoActivity.tilt); fine = this@FocoActivity.fine; contentDescription = "Pan and tilt"
-            onChange = { p, tl -> pan = p; tilt = tl; congo.panTilt(p, tl) }
+            onChange = { p, tl -> pan = p; tilt = tl; sendPosition(p, tl) }
         }
         val controls = col()
         controls.addView(row(
             key("Fine", size = 14f).apply { on = fine; onTap = { fine = !fine; on = fine; pad.fine = fine } } to 1f,
-            key("Centre", size = 14f).apply { onTap = { pan = 0.5f; tilt = 0.5f; pad.set(0.5f, 0.5f); congo.panTilt(0.5f, 0.5f) } } to 1f,
+            key("Centre", size = 14f).apply { onTap = { pan = 0.5f; tilt = 0.5f; pad.set(0.5f, 0.5f); sendPosition(0.5f, 0.5f) } } to 1f,
             (if (show.beamPage > show.channelPages) key("Beam", "page ${show.beamPage}", size = 14f).apply { onTap = { show.selectPage = show.beamPage; congo.selectPage(show.beamPage); consolePage = show.beamPage; show.tab = "select"; build() } }
              else key("Channels", if (selected.isEmpty()) "select" else "${selected.size} selected", size = 14f).apply { onTap = { show.tab = "select"; build() } }) to 1f,
             key("Tap", if (bpm > 0) "$bpm BPM" else "tempo", size = 14f).apply { onTap = { tapTempo(this) } } to 1f,
@@ -774,7 +869,7 @@ class FocoActivity : Activity() {
                 val sp = show.spots[i]
                 r.addView(key("P${i + 1}", if (sp == null) "hold to save" else "%d · %d".format((sp.first * 100).toInt(), (sp.second * 100).toInt()), size = 15f).apply {
                     on = sp != null && kotlin.math.abs(sp.first - pan) < 0.002f && kotlin.math.abs(sp.second - tilt) < 0.002f
-                    onTap = { show.spots[i]?.let { (p, tl) -> pan = p; tilt = tl; pad.set(p, tl); congo.panTilt(p, tl); showTab() } }
+                    onTap = { show.spots[i]?.let { (p, tl) -> pan = p; tilt = tl; pad.set(p, tl); sendPosition(p, tl); showTab() } }
                     onLong = { show.spots[i] = pan to tilt; show.save(); showTab() }
                 }, LinearLayout.LayoutParams(0, dp(58), 1f))
             }
@@ -861,11 +956,12 @@ class FocoActivity : Activity() {
 
         section("Record, update and groups")
         note("Congo's OSC can't press Record itself, so Foco runs a macro for each. Record these macros once on the desk (Macro › Learn): " +
-            "Record = record the live look as the next step · Update = update the live step · Record group = record the selection as the next group · Clear = clear the selection.")
+            "Record = record the live look as the next step · Update = update the live step · Record group = record the selection as the next group · Clear = clear the selection · Record preset = record the selection as the next preset.")
         val mRec = field("Record cue macro", show.macroRecord.toString(), true)
         val mUpd = field("Update cue macro", show.macroUpdate.toString(), true)
         val mGrp = field("Record group macro", show.macroGroup.toString(), true)
         val mClr = field("Clear selection macro", show.macroClear.toString(), true)
+        val mPre = field("Record preset macro", show.macroPreset.toString(), true)
         val beam = field("Beam palettes page", show.beamPage.toString(), true)
         note("If it's a page not used for channels, the Move tab gets a Beam key that opens it — put gobo, zoom, focus and prism palettes there.")
 
@@ -894,6 +990,7 @@ class FocoActivity : Activity() {
             show.macroUpdate = mUpd.text.toString().toIntOrNull() ?: show.macroUpdate
             show.macroGroup = mGrp.text.toString().toIntOrNull() ?: show.macroGroup
             show.macroClear = mClr.text.toString().toIntOrNull() ?: show.macroClear
+            show.macroPreset = mPre.text.toString().toIntOrNull() ?: show.macroPreset
             show.beamPage = (beam.text.toString().toIntOrNull() ?: show.beamPage).coerceIn(1, 5)
         }
         settingsSheet = sheet
@@ -968,6 +1065,10 @@ class FocoActivity : Activity() {
         listOf("Front L", "Front C", "Front R", "Back L", "Back C", "Back R", "Side L", "Side R", "LED 1", "LED 2", "LED 3", "LED 4", "Mover 1", "Mover 2", "Mover 3", "Mover 4").forEachIndexed { i, s -> show.channelNames[i + 1] = s }
         show.groups.add(Group("Front wash", mutableListOf(1, 2, 3))); show.groups.add(Group("LED bar", mutableListOf(9, 10, 11, 12)))
         show.groups.add(Group("Movers", mutableListOf(13, 14, 15, 16))); show.groups.add(Group("Choir", mutableListOf(41, 42, 43, 44, 45)))
+        show.looks.clear()
+        show.looks.add(Preset("Front wash – warm", mutableListOf(1, 2, 3), 0.7f, 0.08f to 0.32f, null))
+        show.looks.add(Preset("LED bar – blue", mutableListOf(9, 10, 11, 12), 0.85f, 0.62f to 1f, null))
+        show.looks.add(Preset("Movers on singer", mutableListOf(13, 14, 15, 16), 1f, 0.83f to 1f, 0.55f to 0.35f))
         show.masterNames["1:4"] = "LED bar stage left"
         show.faderGroups.clear(); show.faderGroups["1:5"] = show.groups[0].id; show.groups[0].level = 0.6f
         show.faderGroups["1:6"] = show.groups[2].id; show.groups[2].level = 0.35f
@@ -994,6 +1095,8 @@ class FocoActivity : Activity() {
                 "refresh" -> congo.refresh()
                 "ch" -> toggleChannel(a[1].toInt())
                 "clear" -> clearSelection()
+                "look" -> show.looks.getOrNull(a[1].toInt())?.let { applyLook(it) }
+                "preset" -> show.looks.getOrNull(a[1].toInt())?.let { recordPreset(it) }
                 "gfader" -> show.groups.getOrNull(a[1].toInt())?.let { groupLevel(it, a[2].toFloat()) }
             }
         }

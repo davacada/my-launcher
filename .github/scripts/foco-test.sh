@@ -42,6 +42,11 @@ adb shell am start -S -n $P --es theme clay --es tab select --es host 10.0.2.2 -
 echo "MARK group-fader" >> /tmp/osc.log
 adb shell am start -S -n $P --es theme clay --es tab faders --ez demo true --es host 10.0.2.2 --es press "'gfader:0:0.5;gfader:0:0.7'" >/dev/null; sleep 4
 adb exec-out screencap -p > f_group_faders.png
+echo "MARK looks" >> /tmp/osc.log
+adb shell am start -S -n $P --es theme clay --es tab cues --ez demo true --es host 10.0.2.2 --es press "'look:2;preset:0'" >/dev/null; sleep 5
+adb exec-out screencap -p > f_looks_cues.png
+adb shell am start -S -n $P --es theme clay --es tab cues --ez demo true --es open look >/dev/null; sleep 4; adb exec-out screencap -p > f_looks_save.png
+adb shell am start -S -n $P --es theme neon --es tab cues --ez demo true >/dev/null; sleep 4; adb exec-out screencap -p > f_looks_neon.png
 echo "MARK end" >> /tmp/osc.log
 # text boxes in pop-ups and settings, light and dark
 for th in clay neon; do
