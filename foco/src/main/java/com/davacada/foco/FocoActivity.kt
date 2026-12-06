@@ -453,9 +453,9 @@ class FocoActivity : Activity() {
     /** Put a look on stage: select its channels, then send what it holds. */
     private fun applyLook(k: Preset) {
         selectQuiet(k.channels)
-        k.level?.let { intensity = it; congo.intensity(it) }
-        k.colour?.let { (h, sa) -> hue = h; sat = sa; congo.hueSat(h, sa) }
-        k.position?.let { (p, tl) -> pan = p; tilt = tl; congo.panTilt(p, tl) }
+        k.level?.let { intensity = it; congo.intensity(it, now = true) }
+        k.colour?.let { (h, sa) -> hue = h; sat = sa; congo.hueSat(h, sa, now = true) }
+        k.position?.let { (p, tl) -> pan = p; tilt = tl; congo.panTilt(p, tl, now = true) }
         toast("${k.name} is on stage — ● Record to put it in a cue")
     }
 

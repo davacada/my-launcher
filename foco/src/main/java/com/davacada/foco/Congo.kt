@@ -28,9 +28,10 @@ class Congo(private val link: OscLink) {
     fun selectKey(k: Int, down: Boolean) = link.send("/directselects/key/$k", if (down) 1f else 0f)
 
     // what's selected on the console
-    fun intensity(v: Float) = link.sendLatest("/parameter/intensity", v)
-    fun hueSat(h: Float, s: Float) = link.sendLatest("/parameter/huesaturation", h, s)
-    fun panTilt(p: Float, t: Float) = link.sendLatest("/parameter/pantilt", p, t)
+    // drags are coalesced; [now] sends at once, in order with keys and macros (for looks and presets)
+    fun intensity(v: Float, now: Boolean = false) = if (now) link.send("/parameter/intensity", v) else link.sendLatest("/parameter/intensity", v)
+    fun hueSat(h: Float, s: Float, now: Boolean = false) = if (now) link.send("/parameter/huesaturation", h, s) else link.sendLatest("/parameter/huesaturation", h, s)
+    fun panTilt(p: Float, t: Float, now: Boolean = false) = if (now) link.send("/parameter/pantilt", p, t) else link.sendLatest("/parameter/pantilt", p, t)
 
     // effects
     fun tap(x: Int = 1) = link.send("/effects/tap/$x", 1f)
