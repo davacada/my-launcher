@@ -42,6 +42,14 @@ class Show(private val p: SharedPreferences) {
     var macroPreset = p.getInt("mPre", 905)
     val looks = ArrayList<Preset>()
     var beamPage = p.getInt("beamPage2", 5)
+    var focusPage = p.getInt("focusPage", 4)
+    /** The pad is a view of the stage from above: up = back. These turn it round if the heads hang the other way. */
+    var flipTilt = p.getBoolean("flipTilt", true)
+    var flipPan = p.getBoolean("flipPan", false)
+    /** Where Foco last pointed the heads (pad coordinates), kept between uses. */
+    var lastPan = p.getFloat("lastPan", 0.5f)
+    var lastTilt = p.getFloat("lastTilt", 0.5f)
+    var moveSection = p.getString("moveSection", "position") ?: "position"
     /** How many of the console's 5 direct-select pages hold channels (40 each): 5 → channels 1–200. */
     var channelPages = p.getInt("chPages", 5)
     /**
@@ -107,7 +115,8 @@ class Show(private val p: SharedPreferences) {
             .putString("theme", theme).putInt("masters", masters)
             .putInt("mRec", macroRecord).putInt("mUpd", macroUpdate).putInt("mGrp", macroGroup).putInt("mClr", macroClear).putInt("mPre", macroPreset)
             .putString("looks", looks.joinToString("\n") { k -> "${clean(k.name)}\t${k.channels.joinToString(",")}\t${k.level ?: ""}\t${k.colour?.let { "${it.first},${it.second}" } ?: ""}\t${k.position?.let { "${it.first},${it.second}" } ?: ""}" })
-            .putInt("beamPage2", beamPage).putInt("chPages", channelPages)
+            .putInt("beamPage2", beamPage).putInt("focusPage", focusPage).putBoolean("flipTilt", flipTilt).putBoolean("flipPan", flipPan)
+            .putFloat("lastPan", lastPan).putFloat("lastTilt", lastTilt).putString("moveSection", moveSection).putInt("chPages", channelPages)
             .putString("banks", bankStart.joinToString(",")).putBoolean("cobalt73", cobalt73).putBoolean("deskKeys", deskKeys)
             .putString("fixCh", fixtureChannel.entries.joinToString(";") { "${it.key}=${it.value}" })
             .putString("chNames", channelNames.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}\t${clean(it.value)}" })

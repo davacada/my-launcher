@@ -71,9 +71,11 @@ class FocoActivity : Activity() {
         show = Show(getSharedPreferences("foco", Context.MODE_PRIVATE))
         intent?.getStringExtra("theme")?.let { show.theme = it }
         intent?.getStringExtra("tab")?.let { show.tab = it }
+        intent?.getStringExtra("section")?.let { show.moveSection = it }
         intent?.getStringExtra("host")?.let { show.host = it }
         intent?.getIntExtra("sendPort", 0)?.takeIf { it > 0 }?.let { show.sendPort = it }
         if (intent?.getBooleanExtra("demo", false) == true) demo()
+        if (intent?.getBooleanExtra("demo", false) != true) { pan = show.lastPan; tilt = show.lastTilt }
         link = OscLink({ a, v -> onConsole(a, v) }, { updateStatus() })
         link.configure(show.host, show.sendPort, show.listenPort)
         congo = Congo(link)
@@ -433,7 +435,11 @@ class FocoActivity : Activity() {
     private var colourTouched = false
     private var positionTouched = false
     private fun sendColour(h: Float, s: Float) { colourTouched = true; congo.hueSat(h, s) }
-    private fun sendPosition(p: Float, t: Float) { positionTouched = true; congo.panTilt(p, t) }
+    private fun sendPosition(p: Float, t: Float) { positionTouched = true; show.lastPan = p; show.lastTilt = t; deskPanTilt(p, t) }
+
+    /** Pad position → what the heads get: up on the pad is the back of the stage (turned round if the rig needs it). */
+    private fun deskPanTilt(p: Float, t: Float, now: Boolean = false) =
+        congo.panTilt(if (show.flipPan) 1 - p else p, if (show.flipTilt) 1 - t else t, now)
 
     private fun looksRow(): View {
         val t = Look.t
@@ -462,7 +468,7 @@ class FocoActivity : Activity() {
         selectQuiet(k.channels)
         k.level?.let { intensity = it; congo.intensity(it, now = true) }
         k.colour?.let { (h, sa) -> hue = h; sat = sa; congo.hueSat(h, sa, now = true) }
-        k.position?.let { (p, tl) -> pan = p; tilt = tl; congo.panTilt(p, tl, now = true) }
+        k.position?.let { (p, tl) -> pan = p; tilt = tl; deskPanTilt(p, tl, now = true) }
         toast("${k.name} is on stage — ● Record to put it in a cue")
     }
 
@@ -1026,35 +1032,58 @@ class FocoActivity : Activity() {
 
     // ---------------------------------------------------------------- move (moving heads)
 
+    private var padLock = 0
+
     private fun moveTab(): View {
         val t = Look.t
         val v = col().apply { setPadding(dp(12), dp(2), dp(12), dp(6)) }
         val pad = XYPad(this).apply {
-            set(this@FocoActivity.pan, this@FocoActivity.tilt); fine = this@FocoActivity.fine; contentDescription = "Pan and tilt"
+            set(this@FocoActivity.pan, this@FocoActivity.tilt); fine = this@FocoActivity.fine; lock = padLock; contentDescription = "Position: up is the back of the stage"
             onChange = { p, tl -> pan = p; tilt = tl; sendPosition(p, tl) }
         }
         val controls = col()
-        controls.addView(row(
-            key("Fine", size = 14f).apply { on = fine; onTap = { fine = !fine; on = fine; pad.fine = fine } } to 1f,
-            key("Centre", size = 14f).apply { onTap = { pan = 0.5f; tilt = 0.5f; pad.set(0.5f, 0.5f); sendPosition(0.5f, 0.5f) } } to 1f,
-            (if (show.beamPage > show.channelPages) key("Beam", "page ${show.beamPage}", size = 14f).apply { onTap = { show.selectPage = show.beamPage; congo.selectPage(show.beamPage); consolePage = show.beamPage; show.tab = "select"; build() } }
-             else key("Channels", if (selected.isEmpty()) "select" else "${selected.size} selected", size = 14f).apply { onTap = { show.tab = "select"; build() } }) to 1f,
-            key("Tap", if (bpm > 0) "$bpm BPM" else "tempo", size = 14f).apply { onTap = { tapTempo(this) } } to 1f,
-            h = 60), lp())
-        // eight spots: tap to go there, hold to store where the head points now
-        for (half in 0..1) {
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (i in half * 4 until half * 4 + 4) {
-                val sp = show.spots[i]
-                r.addView(key("P${i + 1}", if (sp == null) "hold to save" else "%d · %d".format((sp.first * 100).toInt(), (sp.second * 100).toInt()), size = 15f).apply {
-                    on = sp != null && kotlin.math.abs(sp.first - pan) < 0.002f && kotlin.math.abs(sp.second - tilt) < 0.002f
-                    onTap = { show.spots[i]?.let { (p, tl) -> pan = p; tilt = tl; pad.set(p, tl); sendPosition(p, tl); showTab() } }
-                    onLong = { show.spots[i] = pan to tilt; show.save(); showTab() }
-                }, LinearLayout.LayoutParams(0, dp(58), 1f))
+        // what the lower half shows
+        val sec = show.moveSection
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((id, name) in listOf("position" to "Position", "colour" to "Colour", "focus" to "Focus", "beam" to "Beam"))
+            tabs.addView(key(name, size = 13.5f).apply { on = sec == id; onTap = { show.moveSection = id; if (id == "focus" || id == "beam") openPalettePage(if (id == "focus") show.focusPage else show.beamPage); showTab() } }, LinearLayout.LayoutParams(0, dp(50), 1f))
+        controls.addView(tabs, lp())
+        when (sec) {
+            "colour" -> controls.addView(moveColours(), lp(top = 2))
+            "focus" -> controls.addView(palettes(show.focusPage, "Focus"), lp(top = 2))
+            "beam" -> controls.addView(palettes(show.beamPage, "Beam"), lp(top = 2))
+            else -> {
+                controls.addView(row(
+                    key("Fine", size = 14f).apply { on = fine; onTap = { fine = !fine; on = fine; pad.fine = fine } } to 1f,
+                    key("Centre", size = 14f).apply { onTap = { pan = 0.5f; tilt = 0.5f; pad.set(0.5f, 0.5f); sendPosition(0.5f, 0.5f) } } to 1f,
+                    key(when (padLock) { 1 -> "↕ only"; 2 -> "↔ only"; else -> "Lock" }, when (padLock) { 1 -> "back–front"; 2 -> "side–side"; else -> "straight line" }, size = 14f).apply {
+                        on = padLock != 0; onTap = { padLock = (padLock + 1) % 3; pad.lock = padLock; label = when (padLock) { 1 -> "↕ only"; 2 -> "↔ only"; else -> "Lock" }
+                            sub = when (padLock) { 1 -> "back–front"; 2 -> "side–side"; else -> "straight line" }; on = padLock != 0 } } to 1f,
+                    key("Tap", if (bpm > 0) "$bpm BPM" else "tempo", size = 14f).apply { onTap = { tapTempo(this) } } to 1f,
+                    h = 56), lp(top = 2))
+                // eight spots: tap to go there, hold to keep where the heads point now
+                for (half in 0..1) {
+                    val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    for (i in half * 4 until half * 4 + 4) {
+                        val sp = show.spots[i]
+                        r.addView(key("P${i + 1}", if (sp == null) "hold to save" else "%d · %d".format((sp.first * 100).toInt(), (sp.second * 100).toInt()), size = 15f).apply {
+                            on = sp != null && kotlin.math.abs(sp.first - pan) < 0.002f && kotlin.math.abs(sp.second - tilt) < 0.002f
+                            onTap = {
+                                val s2 = show.spots[i]
+                                if (s2 == null) toast("Point the lights with the pad, then hold P${i + 1} to keep that spot")
+                                else { pan = s2.first; tilt = s2.second; pad.set(pan, tilt); sendPosition(pan, tilt); showTab() }
+                            }
+                            onLong = {
+                                show.spots[i] = pan to tilt; show.save()
+                                toast("P${i + 1} saved · %d · %d".format((pan * 100).toInt(), (tilt * 100).toInt())); showTab()
+                            }
+                        }, LinearLayout.LayoutParams(0, dp(54), 1f))
+                    }
+                    controls.addView(r, lp())
+                }
             }
-            controls.addView(r, lp())
         }
-        controls.addView(levelRow(), lp(h = dp(56), top = 2))
+        controls.addView(levelRow(), lp(h = dp(54), top = 2))
         if (sideways) {
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             r.addView(pad, LinearLayout.LayoutParams(0, -1, 1f))
@@ -1065,6 +1094,45 @@ class FocoActivity : Activity() {
             v.addView(controls, lp(top = 4))
         }
         return v
+    }
+
+    /** Colours for the selected heads, without leaving the Move tab. */
+    private fun moveColours(): View {
+        val g = col()
+        swatches.chunked(6).forEach { chunk ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((name, h, s) in chunk) r.addView(key(name, size = 11.5f).apply {
+                swatch = if (name == "Congo") 0xFF1F1A9E.toInt() else Color.HSVToColor(floatArrayOf(h * 360, if (name == "White") 0f else s, if (name == "UV") 0.85f else 1f))
+                onTap = { hue = h; sat = s; sendColour(h, s) }
+            }, LinearLayout.LayoutParams(0, dp(50), 1f))
+            g.addView(r)
+        }
+        g.addView(key("More colours — colour wheel", size = 13f, role = Key.Role.QUIET).apply { onTap = { show.tab = "colour"; build() } }, lp(h = dp(48)))
+        return g
+    }
+
+    /** Ask the desk for a direct-select page (and its labels), so its palettes can be shown and pressed. */
+    private fun openPalettePage(page: Int) { congo.selectPage(page); consolePage = page; congo.refresh() }
+
+    /** The first 12 keys of a direct-select page — where focus (zoom, iris, focus) or beam (gobo, prism, frost) palettes live. */
+    private fun palettes(page: Int, what: String): View {
+        val t = Look.t
+        val g = col()
+        val labels = consoleLabels[page]
+        for (row in 0 until 3) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 1..4) {
+                val k = row * 4 + c
+                val lab = labels?.get(k)?.takeIf { it.isNotBlank() }
+                r.addView(key(lab ?: "$what $k", if (lab != null) "$k" else null, size = if (lab != null) 13f else 12.5f).apply {
+                    pressDelay = 60; contentDescription = "$what palette $k"
+                    onTap = { if (consolePage != page) { congo.selectPage(page); consolePage = page }; congo.selectKey(k, true) }
+                }, LinearLayout.LayoutParams(0, dp(50), 1f))
+            }
+            g.addView(r)
+        }
+        g.addView(text("Palettes from the desk's direct-select page $page — record your ${what.lowercase()} palettes there (Settings › Move). Select the lights first.", 11.5f, t.sub).apply { setPadding(dp(6), dp(4), dp(6), 0); maxLines = 2 }, lp())
+        return g
     }
 
     private fun tapTempo(k: Key) {
@@ -1176,8 +1244,15 @@ class FocoActivity : Activity() {
         val mClr = field("Clear selection — macro", show.macroClear.toString(), true)
         val mPre = field("Record preset — macro", show.macroPreset.toString(), true)
         if (show.direct) listOf(mRec, mUpd, mGrp, mClr, mPre).forEach { (it.parent as View).visibility = View.GONE }
+        section("Move tab")
+        val fr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fr.addView(key("Up = back", if (show.flipTilt) "tilt turned" else "tilt as is", size = 14f).apply { on = show.flipTilt; onTap = { saveSettings(); show.flipTilt = !show.flipTilt; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(60), 1f))
+        fr.addView(key("Swap left/right", if (show.flipPan) "pan turned" else "pan as is", size = 14f).apply { on = show.flipPan; onTap = { saveSettings(); show.flipPan = !show.flipPan; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(60), 1f))
+        v.addView(fr, lp(top = 6))
+        note("The pad is the stage seen from above: up is the back, down is the audience. If the heads go the wrong way, change these.")
+        val focusF = field("Focus palettes page", show.focusPage.toString(), true)
         val beam = field("Beam palettes page", show.beamPage.toString(), true)
-        note("If it's a page not used for channels, the Move tab gets a Beam key that opens it — put gobo, zoom, focus and prism palettes there.")
+        note("Cobalt 7.3 can't set zoom, focus or gobo by number over the network, so the Focus and Beam sections show palettes from these direct-select pages. On the desk, record palettes (zoom, iris, focus / gobo, prism, frost) on those pages.")
 
         section("Theme")
         val themes = col()
@@ -1207,6 +1282,7 @@ class FocoActivity : Activity() {
             show.macroPreset = mPre.text.toString().toIntOrNull() ?: show.macroPreset
             bankFields.forEachIndexed { i, e -> e.text.toString().toIntOrNull()?.takeIf { it in 1..9999 }?.let { show.bankStart[i] = it } }
             show.beamPage = (beam.text.toString().toIntOrNull() ?: show.beamPage).coerceIn(1, 5)
+            show.focusPage = (focusF.text.toString().toIntOrNull() ?: show.focusPage).coerceIn(1, 5)
         }
         settingsSheet = sheet
         root.addView(sheet, FrameLayout.LayoutParams(-1, -1))
@@ -1293,6 +1369,8 @@ class FocoActivity : Activity() {
         chanLevel[161] = 1f; chanLevel[171] = 1f; chanLevel[181] = 1f; chanLevel[76] = 0.6f
         lastCue = 3; intensity = 0.75f; hue = 0.085f; sat = 0.9f; pan = 0.62f; tilt = 0.4f
         show.spots[0] = 0.5f to 0.5f; show.spots[1] = 0.62f to 0.4f; show.spots[4] = 0.2f to 0.7f
+        consoleLabels[4] = hashMapOf(1 to "Zoom wide", 2 to "Zoom mid", 3 to "Zoom tight", 4 to "Soft edge", 5 to "Sharp", 6 to "Iris small")
+        consoleLabels[5] = hashMapOf(1 to "Open", 2 to "Gobo dots", 3 to "Gobo leaves", 4 to "Prism 3", 5 to "Frost", 6 to "Gobo spin")
     }
 
     /** For tests: "go", "back", "master:3:0.5", "colour:0.6:1", "pantilt:0.3:0.7", "select:5", "page:2", "macro:901", "goto:4". */
@@ -1305,6 +1383,7 @@ class FocoActivity : Activity() {
                 "master" -> congo.masterLevel(a[1].toInt(), a[2].toFloat())
                 "colour" -> congo.hueSat(a[1].toFloat(), a[2].toFloat())
                 "pantilt" -> congo.panTilt(a[1].toFloat(), a[2].toFloat())
+                "pad" -> { pan = a[1].toFloat(); tilt = a[2].toFloat(); sendPosition(pan, tilt) }
                 "select" -> { congo.selectKey(a[1].toInt(), true); congo.selectKey(a[1].toInt(), false) }
                 "page" -> congo.selectPage(a[1].toInt())
                 "macro" -> congo.macro(a[1].toInt())

@@ -291,11 +291,16 @@ class Fader(c: Context, private val vertical: Boolean = true, private val slim: 
 class XYPad(c: Context) : View(c) {
     var pan = 0.5f; var tilt = 0.5f
     var fine = false; set(v) { field = v; invalidate() }
+    /** 0 = free, 1 = only up/down (back–front), 2 = only left/right — for straight lines. */
+    var lock = 0; set(v) { field = v; invalidate() }
     var onChange: ((Float, Float) -> Unit)? = null
     private var sx = 0f; private var sy = 0f; private var sp = 0f; private var st = 0f
     private val r = RectF(); private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
     init { if (Paintwork.needsSoftware()) setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
+    /** Move, keeping the locked axis where it was when the finger went down. */
+    private fun place(pn: Float, tl: Float) = set(if (lock == 1) sp else pn, if (lock == 2) st else tl)
 
     fun set(pn: Float, tl: Float) { pan = pn.coerceIn(0f, 1f); tilt = tl.coerceIn(0f, 1f); invalidate() }
 
@@ -311,10 +316,17 @@ class XYPad(c: Context) : View(c) {
             cv.drawLine(x, r.top + 6 * d, x, r.bottom - 6 * d, p); cv.drawLine(r.left + 6 * d, y, r.right - 6 * d, y, p)
         }
         val x = r.left + r.width() * pan; val y = r.bottom - r.height() * tilt
-        // beam from the bottom centre to the dot, like the head pointing there
-        p.color = Look.alpha(t.accent, 0.18f); p.style = Paint.Style.FILL
-        val path = Path().apply { moveTo(r.centerX() - 10 * d, r.bottom); lineTo(x - 18 * d, y); lineTo(x + 18 * d, y); lineTo(r.centerX() + 10 * d, r.bottom); close() }
-        cv.drawPath(path, p)
+        // the stage seen from above: back at the top, audience at the bottom
+        p.style = Paint.Style.FILL; p.textSize = 11 * resources.displayMetrics.scaledDensity; p.typeface = Look.bold
+        p.color = Look.alpha(t.sub, 0.9f); p.textAlign = Paint.Align.CENTER
+        cv.drawText("BACK OF STAGE", r.centerX(), r.top + 20 * d, p)
+        cv.drawText("FRONT · AUDIENCE", r.centerX(), r.bottom - 10 * d, p)
+        p.textAlign = Paint.Align.LEFT
+        // a guide line along the locked direction
+        if (lock != 0) {
+            p.color = Look.alpha(t.accent, 0.35f); p.strokeWidth = 3 * d
+            if (lock == 1) cv.drawLine(x, r.top + 8 * d, x, r.bottom - 8 * d, p) else cv.drawLine(r.left + 8 * d, y, r.right - 8 * d, y, p)
+        }
         p.color = t.accent
         if (t.style == KeyStyle.GLOW) p.setShadowLayer(14 * d, 0f, 0f, t.accent)
         cv.drawCircle(x, y, 14 * d, p); p.clearShadowLayer()
@@ -323,7 +335,7 @@ class XYPad(c: Context) : View(c) {
         cv.drawCircle(x, y, (if (fine) 30 else 22) * d, p)
         p.style = Paint.Style.FILL
         p.textSize = 12 * resources.displayMetrics.scaledDensity; p.typeface = Look.face; p.color = t.sub
-        cv.drawText("Pan %d%%   Tilt %d%%".format((pan * 100).toInt(), (tilt * 100).toInt()) + if (fine) "   · Fine" else "", r.left + 12 * d, r.top + 22 * d, p)
+        cv.drawText("%d · %d".format((pan * 100).toInt(), (tilt * 100).toInt()) + (if (fine) "  · Fine" else "") + (when (lock) { 1 -> "  · ↕ only"; 2 -> "  · ↔ only"; else -> "" }), r.left + 12 * d, r.top + 40 * d, p)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -333,11 +345,11 @@ class XYPad(c: Context) : View(c) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 sx = e.x; sy = e.y; sp = pan; st = tilt
-                if (!fine) { set((e.x - 8 * Look.d) / w, 1 - (e.y - 8 * Look.d) / h); onChange?.invoke(pan, tilt) }
+                if (!fine) { place((e.x - 8 * Look.d) / w, 1 - (e.y - 8 * Look.d) / h); onChange?.invoke(pan, tilt) }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (fine) set(sp + (e.x - sx) / w * 0.1f, st - (e.y - sy) / h * 0.1f)
-                else set((e.x - 8 * Look.d) / w, 1 - (e.y - 8 * Look.d) / h)
+                if (fine) place(sp + (e.x - sx) / w * 0.1f, st - (e.y - sy) / h * 0.1f)
+                else place((e.x - 8 * Look.d) / w, 1 - (e.y - 8 * Look.d) / h)
                 onChange?.invoke(pan, tilt)
             }
         }
