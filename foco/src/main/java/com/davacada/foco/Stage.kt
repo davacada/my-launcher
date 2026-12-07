@@ -98,9 +98,10 @@ class StageView(c: Context) : View(c) {
         fit = min(w / IkcPlan.W, h / IkcPlan.H)
         if (scale == 0f || ow == 0) {
             // start zoomed in on the stage, where most of the lights are
-            scale = max(fit, w / IkcPlan.W) * 2.1f
-            ox = w / 2f - 838f.minus(340f) * scale
-            oy = -40f * scale
+            // the whole width of the stage (floor boxes included), from the upstage wall down
+            scale = max(fit, w / IkcPlan.W) * 1.75f
+            ox = w / 2f - (838f - 340f) * scale
+            oy = 10 * d
         }
         clamp()
     }
@@ -196,7 +197,7 @@ class StageView(c: Context) : View(c) {
         val (w, h) = when (f.kind) { IkcPlan.Kind.LED -> 40f to 24f; IkcPlan.Kind.BATTEN -> 40f to 34f; else -> 32f to 24f }
         val cx = sx(f.x); val cy = sy(f.y)
         // never smaller than a fingertip can find
-        val bw = max(w * scale, 22 * d); val bh = max(h * scale, 17 * d)
+        val bw = max(w * scale, 19 * d); val bh = max(h * scale, 17 * d)
         r.set(cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2)
         val rad = 5 * d
         val base = when (f.kind) {
@@ -211,7 +212,8 @@ class StageView(c: Context) : View(c) {
         // its level, as a warm glow filling from the bottom
         if (lvl > 0.005f) {
             val glow = RectF(r.left + 2 * d, r.bottom - 2 * d - (r.height() - 4 * d) * lvl, r.right - 2 * d, r.bottom - 2 * d)
-            p.color = if (sel) Look.alpha(t.onAccent, 0.35f) else Look.alpha(0xFFFFC266.toInt(), 0.85f)
+            // warm amber; red in Stage Red so the booth stays dark
+            p.color = if (sel) Look.alpha(t.onAccent, 0.35f) else if (t.id == "stage") Look.alpha(0xFFB3261E.toInt(), 0.75f) else Look.alpha(0xFFFFC266.toInt(), 0.9f)
             cv.drawRoundRect(glow, rad * 0.6f, rad * 0.6f, p)
         }
         // outline: red-brown for circuits, colour stripes for LEDs, green for battens (like the paper plan)
@@ -236,7 +238,8 @@ class StageView(c: Context) : View(c) {
         p.typeface = Look.bold; p.textAlign = Paint.Align.CENTER
         p.textSize = min(r.height() * 0.55f, 15 * d).coerceAtLeast(8 * d)
         while (p.measureText(txt) > r.width() - 3 * d && p.textSize > 7 * d) p.textSize *= 0.9f
-        p.color = if (sel) t.onAccent else if (ok) t.ink else t.sub
+        // dark numbers on a bright glow, so they stay readable in dark themes too
+        p.color = when { sel -> t.onAccent; lvl > 0.45f -> (if (t.id == "stage") Color.BLACK else 0xFF3A2400.toInt()); ok -> t.ink; else -> t.sub }
         val ty = r.centerY() - (p.descent() + p.ascent()) / 2 + (if (f.kind == IkcPlan.Kind.LED) 1.5f * d else 0f)
         cv.drawText(txt, r.centerX(), ty, p)
         if (f.kind == IkcPlan.Kind.BATTEN && r.height() > 26 * d) {
