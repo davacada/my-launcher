@@ -935,13 +935,32 @@ class FocoActivity : Activity() {
         if (updater.step == Updater.Step.IDLE) updater.check()
 
         section("Console")
-        val ip = field("Congo IP address", show.host, false, "192.168.1.10")
+        val ip = field("Console address", show.host, false, "192.168.188.72")
+        // pick a console, like the ETC app's list
+        val known = (listOf(show.host) + show.recentHosts + "192.168.188.72").filter { it.isNotBlank() }.distinct().take(4)
+        val pick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (h in known) pick.addView(key("congo", h, size = 14f).apply {
+            on = h == show.host
+            onTap = { ip.setText(h); saveSettings(); congo.refresh(); root.removeView(sheet); openSettings() }
+        }, LinearLayout.LayoutParams(0, dp(60), 1f))
+        v.addView(pick, lp(top = 8))
+        v.addView(row(key("Test connection", if (link.replying) "console replied ✓" else null, size = 14f).apply { onTap = { saveSettings(); congo.refresh(); postDelayed({ updateStatus(); sub = if (link.replying) "console replied ✓" else "no reply yet — see below"; invalidate() }, 1500) } } to 1f, h = 58), lp(top = 4))
+        note("One time, on the Congo: Browser › General Settings › Play Settings › Show Control.\n" +
+            "1 · Turn OSC on (receive port ${show.sendPort}).\n" +
+            "2 · Set OSC output to this phone, ${OscLink.phoneIp()}, port ${show.listenPort} — then names and fader levels show here.\n" +
+            "The ETC app doesn't need this because it uses ETC's own connection; Foco uses the console's open OSC remote. Needs Congo 6.3 or newer.")
+        // ports: rarely changed, so tucked away
         val sp = field("Congo OSC port", show.sendPort.toString(), true)
         val lpt = field("Phone listens on", show.listenPort.toString(), true)
-        note("On the Congo: Browser › General Settings › Play Settings › Show Control — turn OSC on, receive port ${show.sendPort}. " +
-            "So labels and fader levels come back to the phone, set OSC output to this phone, ${OscLink.phoneIp()}, port ${show.listenPort}. " +
-            "The Congo's IP is in Browser › About › About Congo. Phone and console need to be on the same network. OSC needs Congo software 6.3 or newer.")
-        v.addView(row(key("Test connection", size = 14f).apply { onTap = { saveSettings(); congo.refresh(); postDelayed({ updateStatus(); sub = if (link.replying) "console replied ✓" else "no reply yet"; invalidate() }, 1200) } } to 1f, h = 58), lp(top = 8))
+        val portRows = listOf(sp.parent as View, lpt.parent as View)
+        portRows.forEach { it.visibility = View.GONE }
+        val adv = text("Advanced: ports ▸", 14f, t.accent, true).apply { setPadding(dp(4), dp(14), dp(4), dp(6)) }
+        adv.setOnClickListener {
+            val showing = portRows[0].visibility == View.VISIBLE
+            portRows.forEach { it.visibility = if (showing) View.GONE else View.VISIBLE }
+            adv.text = if (showing) "Advanced: ports ▸" else "Advanced: ports ▾"
+        }
+        v.removeView(adv); v.addView(adv, v.indexOfChild(portRows[0]))
 
         section("Masters on the Faders tab")
         val mr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }

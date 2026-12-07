@@ -21,6 +21,8 @@ class Preset(var name: String, val channels: MutableList<Int>, var level: Float?
 class Show(private val p: SharedPreferences) {
     var host = p.getString("host", "") ?: ""
     var sendPort = p.getInt("sendPort", 7000)
+    /** Consoles used before, newest first. */
+    val recentHosts = ArrayList((p.getString("recent", "") ?: "").split(',').filter { it.isNotBlank() })
     var listenPort = p.getInt("listenPort", 8000)
     var theme = p.getString("theme", "clay") ?: "clay"
     var masters = p.getInt("masters", 10)
@@ -75,6 +77,7 @@ class Show(private val p: SharedPreferences) {
 
     fun save() {
         p.edit()
+            .putString("recent", (listOf(host) + recentHosts).filter { it.isNotBlank() }.distinct().take(4).joinToString(","))
             .putString("host", host).putInt("sendPort", sendPort).putInt("listenPort", listenPort)
             .putString("theme", theme).putInt("masters", masters)
             .putInt("mRec", macroRecord).putInt("mUpd", macroUpdate).putInt("mGrp", macroGroup).putInt("mClr", macroClear).putInt("mPre", macroPreset)
