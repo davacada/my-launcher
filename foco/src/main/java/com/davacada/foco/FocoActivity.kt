@@ -96,6 +96,7 @@ class FocoActivity : Activity() {
             "group" -> root.postDelayed({ newGroup() }, 800)
             "cue" -> root.postDelayed({ editCue(null) }, 800)
             "name" -> root.postDelayed({ renameMaster(1, 2) }, 800)
+            "lookmenu" -> root.postDelayed({ show.looks.firstOrNull()?.let { lookMenu(it) } }, 800)
             "look" -> root.postDelayed({ hue = 0.62f; sat = 1f; colourTouched = true; saveLook(null) }, 800)
         }
         if (intent?.getBooleanExtra("update", false) == true) root.post { openSettings(); root.postDelayed({ if (updater.step == Updater.Step.AVAILABLE) updater.install() }, 6000) }
@@ -510,7 +511,8 @@ class FocoActivity : Activity() {
             "Save on desk as a preset (macro ${show.macroPreset})" to { recordPreset(k) },
             "Rename" to { askName("Rename look", k.name, null) { n -> if (!n.isNullOrBlank()) { k.name = n.trim(); show.save(); showTab() } } },
             "Delete" to { show.looks.remove(k); show.save(); showTab() })
-        dialog().setTitle(k.name).setMessage("Channels " + ranges(k.channels.sorted()))
+        // no setMessage here: Android hides the list of choices when a dialog has a message
+        dialog().setTitle("${k.name}  ·  ch ${ranges(k.channels.sorted())}")
             .setItems(opts.map { it.first }.toTypedArray()) { _, i -> opts[i].second() }.show()
     }
 
