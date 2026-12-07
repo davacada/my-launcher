@@ -96,6 +96,7 @@ class FocoActivity : Activity() {
             "group" -> root.postDelayed({ newGroup() }, 800)
             "cue" -> root.postDelayed({ editCue(null) }, 800)
             "name" -> root.postDelayed({ renameMaster(1, 2) }, 800)
+            "groupmenu" -> root.postDelayed({ show.groups.firstOrNull()?.let { editGroup(it) } }, 800)
             "lookmenu" -> root.postDelayed({ show.looks.firstOrNull()?.let { lookMenu(it) } }, 800)
             "look" -> root.postDelayed({ hue = 0.62f; sat = 1f; colourTouched = true; saveLook(null) }, 800)
         }
@@ -288,6 +289,9 @@ class FocoActivity : Activity() {
             faderViews[x] = fd
             s.addView(fd, LinearLayout.LayoutParams(-1, 0, 1f))
             s.addView(key("Flash", size = 12f).apply { pressDelay = 90; onDown = { congo.masterFlash(x, true) }; onUp = { congo.masterFlash(x, false) } }, lp(h = dp(50)))
+            // Clear: the master back to 0, on the phone and on the desk
+            s.addView(key("Clear", size = 12f, role = Key.Role.QUIET).apply { pressDelay = 90
+                onTap = { masterLevel[x] = 0f; fd.value = 0f; pct.text = "0%"; congo.masterLevel(x, 0f) } }, lp(h = dp(46)))
             s.addView(key("Go", size = 12f, role = Key.Role.QUIET).apply { pressDelay = 90; onDown = { congo.masterKey(x, true) }; onUp = { congo.masterKey(x, false) }
                 onLong = { askNumber("Master $x: go to step", 1) { st -> congo.masterGoto(x, st) } } }, lp(h = dp(46)))
             s.addView(text("$x", 11f, t.sub).apply { gravity = Gravity.CENTER }, lp(top = 2))
@@ -325,6 +329,8 @@ class FocoActivity : Activity() {
             onDown = { before = g.level; groupLevel(g, 1f); fd.value = 1f; pct.text = "100%" }
             onUp = { groupLevel(g, before); fd.value = before; pct.text = "${(before * 100).toInt()}%" }
         }, lp(h = dp(50)))
+        s.addView(key("Clear", size = 12f, role = Key.Role.QUIET).apply { pressDelay = 90
+            onTap = { groupLevel(g, 0f); fd.value = 0f; pct.text = "0%"; show.save() } }, lp(h = dp(46)))
         s.addView(key("Select", size = 12f, role = Key.Role.QUIET).apply { pressDelay = 90; onTap = { selectQuiet(g.channels) } }, lp(h = dp(46)))
         s.addView(text("G · $x", 11f, t.accent, true).apply { gravity = Gravity.CENTER }, lp(top = 2))
         return s
@@ -345,7 +351,7 @@ class FocoActivity : Activity() {
     private fun faderMenu(page: Int, x: Int) {
         val g = show.groupOn(page, x)
         val opts = ArrayList<Pair<String, () -> Unit>>()
-        opts.add("Rename" to { if (g != null) editGroup(g) else renameMaster(page, x) })
+        opts.add("Rename" to { if (g != null) askName("Rename group", g.name, null) { n -> if (!n.isNullOrBlank()) { g.name = n.trim(); show.save(); showTab() } } else renameMaster(page, x) })
         if (show.groups.isEmpty()) opts.add("Give it a group… (make groups on the Select tab first)" to { show.tab = "select"; build() })
         else opts.add((if (g == null) "Give it a group…" else "Change the group…") to { pickGroup(page, x) })
         if (g != null) opts.add("Back to console master $x" to { show.faderGroups.remove("$page:$x"); show.save(); showTab() })
@@ -505,15 +511,12 @@ class FocoActivity : Activity() {
     }
 
     private fun lookMenu(k: Preset) {
-        val opts = listOf<Pair<String, () -> Unit>>(
-            "Put on stage" to { applyLook(k) },
-            "Update from the stage now" to { if (selected.isEmpty()) selectQuiet(k.channels); saveLook(k) },
-            "Save on desk as a preset (macro ${show.macroPreset})" to { recordPreset(k) },
-            "Rename" to { askName("Rename look", k.name, null) { n -> if (!n.isNullOrBlank()) { k.name = n.trim(); show.save(); showTab() } } },
-            "Delete" to { show.looks.remove(k); show.save(); showTab() })
-        // no setMessage here: Android hides the list of choices when a dialog has a message
-        dialog().setTitle("${k.name}  ·  ch ${ranges(k.channels.sorted())}")
-            .setItems(opts.map { it.first }.toTypedArray()) { _, i -> opts[i].second() }.show()
+        menu(k.name, "Channels " + ranges(k.channels.sorted()), listOf(
+            Choice("Put on stage") { applyLook(k) },
+            Choice("Update from the stage now") { if (selected.isEmpty()) selectQuiet(k.channels); saveLook(k) },
+            Choice("Save on desk as a preset (macro ${show.macroPreset})") { recordPreset(k) },
+            Choice("Rename") { askName("Rename look", k.name, null) { n -> if (!n.isNullOrBlank()) { k.name = n.trim(); show.save(); showTab() } } },
+            Choice("Delete", danger = true) { show.looks.remove(k); show.save(); showTab() }))
     }
 
     private fun fmt(f: Float) = if (f % 1f == 0f) f.toInt().toString() else f.toString()
@@ -670,10 +673,10 @@ class FocoActivity : Activity() {
     private fun toggleChannel(n: Int) {
         if (show.cobalt73) {
             if (n in selected) { selected.remove(n); congo.chanSubtract(n) }
-            else { if (selected.isEmpty()) congo.chanSelect(n) else congo.chanAdd(n); selected.add(n) }
+            else { if (selected.isEmpty()) congo.chanSelect(n) else congo.chanAdd(n); selected.add(n); levelFrom(listOf(n)) }
         }
         else if (n in selected) { selected.remove(n); resync() }   // without 7.3 the console can only clear, so clear and pick the rest again
-        else { selected.add(n); pressChannel(n) }
+        else { selected.add(n); pressChannel(n); levelFrom(listOf(n)) }
         chKeys[n]?.on = n in selected
         sayGroupsAndBanks()
     }
@@ -695,7 +698,7 @@ class FocoActivity : Activity() {
     }
 
     private fun selectChannels(list: List<Int>) {
-        selected.clear(); selected.addAll(list.filter { show.canSelect(it) }); resync(); showTab()
+        selected.clear(); selected.addAll(list.filter { show.canSelect(it) }); resync(); levelFrom(selected); showTab()
     }
 
     private fun clearSelection() { selected.clear(); consoleClear(); showTab() }
@@ -745,24 +748,88 @@ class FocoActivity : Activity() {
         showTab()
     }
 
+    /** Hold a group: everything you can do with it, Delete last. */
     private fun editGroup(g: Group) {
-        val box = col().apply { setPadding(dp(22), dp(8), dp(22), 0) }
-        val name = input().apply { setText(g.name); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        val list = ArrayList<Choice>()
+        list.add(Choice("Select it") { selectChannels(g.channels) })
+        list.add(Choice("Put on a fader…") { groupToFader(g) })
+        list.add(Choice("Add to a cue…") { groupToCue(g) })
+        list.add(Choice("Rename") { askName("Rename group", g.name, null) { n -> if (!n.isNullOrBlank()) { g.name = n.trim(); show.save(); showTab() } } })
+        if (selected.isNotEmpty() && selected != g.channels.toSet())
+            list.add(Choice("Use the current selection (${selected.size} ch)") { g.channels.clear(); g.channels.addAll(selected.sorted()); show.save(); showTab() })
+        list.add(Choice("Save on desk (macro ${show.macroGroup})") { selectChannels(g.channels); congo.macro(show.macroGroup) })
+        list.add(Choice("Delete", danger = true) { show.groups.remove(g); show.faderGroups.values.removeAll { it == g.id }; show.save(); showTab() })
+        menu(g.name, "Channels " + ranges(g.channels.sorted()), list)
+    }
+
+    /** Put the group on one of the master faders (on the Faders tab's current page). */
+    private fun groupToFader(g: Group) {
+        val page = show.masterPage
+        val free = (1..show.masters).firstOrNull { show.faderGroups["$page:$it"] == null } ?: 1
+        askNumber("Put ${g.name} on master # (page $page)", free) { n ->
+            if (n !in 1..show.masters) { toast("Masters on the Faders tab are 1–${show.masters}"); return@askNumber }
+            show.faderGroups["$page:$n"] = g.id; show.save()
+            toast("${g.name} is on master $n"); show.tab = "faders"; build()
+        }
+    }
+
+    /** Put the group on stage at a level and record it as the next cue. */
+    private fun groupToCue(g: Group) {
+        val dark = Look.t.dark
+        val ink = if (dark) 0xFFF4F4F4.toInt() else 0xFF1C1C1E.toInt()
+        var level = if (g.level > 0f) g.level else 0.5f
+        val box = col().apply { setPadding(dp(22), dp(6), dp(22), 0) }
+        val name = input().apply { hint = "Cue name"; setText(g.name); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; setSelection(text.length) }
         box.addView(name)
-        dialog().setTitle("Group").setMessage("Channels " + ranges(g.channels.sorted()))
+        val pct = TextView(this).apply { text = "Level ${(level * 100).toInt()}%"; setTextColor(ink); textSize = 15f; typeface = Look.bold }
+        box.addView(pct, lp(top = 12))
+        box.addView(android.widget.SeekBar(this).apply {
+            max = 100; progress = (level * 100).toInt()
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(b: android.widget.SeekBar?, p: Int, u: Boolean) { level = p / 100f; pct.text = "Level $p%" }
+                override fun onStartTrackingTouch(b: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(b: android.widget.SeekBar?) {}
+            })
+        }, lp(top = 4))
+        val nextStep = (show.cues.maxOfOrNull { it.step } ?: (lastCue ?: 0)) + 1
+        dialog().setTitle("Add ${g.name} to a cue").setMessage("Puts the group on stage at this level, then records step $nextStep (desk macro ${show.macroRecord}).")
             .setView(box)
-            .setPositiveButton("Save name") { _, _ -> g.name = name.text.toString().trim().ifBlank { g.name }; show.save(); showTab() }
-            .setNeutralButton("More…") { _, _ ->
-                val opts = arrayOf("Use the current selection (${selected.size} channels)", "Save on desk (macro ${show.macroGroup})", "Delete the group")
-                dialog().setTitle(g.name).setItems(opts) { _, i ->
-                    when (i) {
-                        0 -> if (selected.isNotEmpty()) { g.channels.clear(); g.channels.addAll(selected.sorted()); show.save(); showTab() }
-                        1 -> { selectChannels(g.channels); congo.macro(show.macroGroup) }
-                        2 -> { show.groups.remove(g); show.faderGroups.values.removeAll { it == g.id }; show.save(); showTab() }
-                    }
-                }.show()
-            }
-            .setNegativeButton("Cancel", null).show()
+            .setPositiveButton("Record") { _, _ ->
+                selectQuiet(g.channels)
+                g.level = level; intensity = level; congo.intensity(level, now = true); noteLevel(level)
+                congo.macro(show.macroRecord)
+                show.cues.add(Cue(nextStep, name.text.toString().trim().ifBlank { g.name })); show.cues.sortBy { it.step }; show.save()
+                lastCue = nextStep; showTab()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    /** One choice in a [menu]; [danger] ones (Delete) come last, in red. */
+    private class Choice(val label: String, val danger: Boolean = false, val run: () -> Unit)
+
+    /** A list of choices with a title and an optional line under it (Android's own lists hide that line). */
+    private fun menu(title: String, sub: String?, choices: List<Choice>) {
+        val t = Look.t
+        val dark = t.dark
+        val ink = if (dark) 0xFFF4F4F4.toInt() else 0xFF1C1C1E.toInt()
+        val red = if (dark) 0xFFFF6B5E.toInt() else 0xFFC5221F.toInt()
+        val box = col().apply { setPadding(0, dp(18), 0, dp(4)) }
+        box.addView(TextView(this).apply { text = title; setTextColor(ink); textSize = 19f; typeface = Look.bold; setPadding(dp(24), 0, dp(24), 0) }, lp())
+        if (sub != null) box.addView(TextView(this).apply { text = sub; setTextColor(Look.alpha(ink, 0.6f)); textSize = 14f; setPadding(dp(24), dp(4), dp(24), 0) }, lp())
+        lateinit var dlg: AlertDialog
+        val ordered = choices.filter { !it.danger } + choices.filter { it.danger }
+        for ((i, c) in ordered.withIndex()) {
+            if (c.danger && i > 0) box.addView(View(this).apply { setBackgroundColor(Look.alpha(ink, 0.12f)) }, LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(6) })
+            box.addView(TextView(this).apply {
+                text = c.label; textSize = 16.5f; setTextColor(if (c.danger) red else ink)
+                if (c.danger) { typeface = Look.bold; background = GradientDrawable().apply { setColor(Look.alpha(red, 0.10f)); cornerRadius = dpf(12f) } }
+                setPadding(dp(24), dp(14), dp(24), dp(14))
+                val ripple = android.util.TypedValue(); context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                if (!c.danger) setBackgroundResource(ripple.resourceId)
+                setOnClickListener { dlg.dismiss(); c.run() }
+            }, LinearLayout.LayoutParams(-1, -2).apply { if (c.danger) setMargins(dp(12), dp(6), dp(12), 0) else topMargin = dp(if (i == 0) 10 else 0) })
+        }
+        dlg = dialog().setView(ScrollView(this).apply { addView(box) }).setNegativeButton("Cancel", null).create()
+        dlg.show()
     }
 
     private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
@@ -777,6 +844,18 @@ class FocoActivity : Activity() {
     }
 
     /** Full on top, the level fader standing up, Out at the bottom, and the level as a number. */
+    private var levelFader: Fader? = null
+    private var levelPct: TextView? = null
+
+    /**
+     * After picking a new light, the level fader shows that light's own level — 0 if Foco never set it —
+     * so the next drag starts from there instead of jumping it to the last light's level (kind to the bulbs).
+     */
+    private fun levelFrom(channels: Collection<Int>) {
+        intensity = channels.mapNotNull { chanLevel[it] }.maxOrNull() ?: 0f
+        levelFader?.value = intensity; levelPct?.text = "${(intensity * 100).toInt()}%"
+    }
+
     private fun levelColumn(): View {
         val t = Look.t
         val c = col().apply { gravity = Gravity.CENTER_HORIZONTAL }
@@ -785,6 +864,7 @@ class FocoActivity : Activity() {
             value = intensity; contentDescription = "Intensity"
             onChange = { lv -> intensity = lv; lt.text = "${(lv * 100).toInt()}%"; congo.intensity(lv); noteLevel(lv) }
         }
+        levelFader = fd; levelPct = lt
         c.addView(text("LEVEL", 11f, t.sub, true).apply { gravity = Gravity.CENTER; letterSpacing = 0.12f }, lp(top = 4))
         c.addView(lt, lp(top = 3))
         c.addView(key("Full", size = 13f).apply { onTap = { intensity = 1f; fd.value = 1f; lt.text = "100%"; congo.intensity(1f); noteLevel(1f) } }, lp(h = dp(52), top = 4))
