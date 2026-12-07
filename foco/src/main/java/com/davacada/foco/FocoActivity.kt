@@ -162,7 +162,7 @@ class FocoActivity : Activity() {
 
     // ---------------------------------------------------------------- layout
 
-    private val tabs = listOf("faders" to "Faders", "cues" to "Cues", "select" to "Select", "colour" to "Colour", "move" to "Move")
+    private val tabs = listOf("faders" to "Faders", "cues" to "Cues", "stage" to "Stage", "select" to "Select", "colour" to "Colour", "move" to "Move")
 
     private fun build() {
         applyTheme()
@@ -203,7 +203,7 @@ class FocoActivity : Activity() {
 
     private fun showTab() {
         content.removeAllViews(); faderViews.clear(); faderText.clear()
-        val v = when (show.tab) { "faders" -> fadersTab(); "select" -> selectTab(); "colour" -> colourTab(); "move" -> moveTab(); else -> cuesTab() }
+        val v = when (show.tab) { "faders" -> fadersTab(); "select" -> selectTab(); "colour" -> colourTab(); "move" -> moveTab(); "stage" -> stageTab(); else -> cuesTab() }
         content.addView(v, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -338,7 +338,7 @@ class FocoActivity : Activity() {
 
     /** Select channels on the console without rebuilding the screen (so a drag isn't interrupted). */
     private fun selectQuiet(list: List<Int>) {
-        selected.clear(); selected.addAll(list.filter { it in 1..show.maxChannel }); resync()
+        selected.clear(); selected.addAll(list.filter { show.bankOf(it) != null }); resync()
     }
 
     private fun faderMenu(page: Int, x: Int) {
@@ -577,8 +577,8 @@ class FocoActivity : Activity() {
         val pages = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (p in 1..5) {
             val isCh = p <= show.channelPages
-            val lab = if (isCh) "${(p - 1) * 40 + 1}–${p * 40}" else "Keys"
-            val sub = if (isCh) selected.count { (it - 1) / 40 + 1 == p }.takeIf { it > 0 }?.let { "$it selected" } ?: "channels"
+            val lab = if (isCh) "${show.bankStart[p - 1]}–${show.bankStart[p - 1] + 39}" else "Keys"
+            val sub = if (isCh) selected.count { show.bankOf(it) == p }.takeIf { it > 0 }?.let { "$it selected" } ?: "channels"
                 else selectPageLabel[p]?.takeIf { it.isNotBlank() } ?: "page $p"
             pages.addView(key(lab, sub, size = if (isCh) 14f else 15f).apply {
                 on = page == p
@@ -611,7 +611,7 @@ class FocoActivity : Activity() {
             for (c in 1..cols) {
                 val k = r * cols + c
                 val kv = if (isCh) {
-                    val n = (page - 1) * 40 + k
+                    val n = show.bankStart[page - 1] + k - 1
                     val nm = channelName(n)
                     key(nm ?: "$n", if (nm != null) "$n" else null, size = if (nm != null) 13.5f else 17f).apply {
                         contentDescription = "Channel $n"; on = n in selected; pressDelay = 60
@@ -655,11 +655,11 @@ class FocoActivity : Activity() {
     private val consoleLabels = HashMap<Int, HashMap<Int, String>>()
 
     private fun channelName(n: Int): String? = show.channelNames[n]
-        ?: consoleLabels[(n - 1) / 40 + 1]?.get((n - 1) % 40 + 1)?.takeIf { it.isNotBlank() && it != "$n" }
+        ?: show.bankOf(n)?.let { pg -> consoleLabels[pg]?.get(n - show.bankStart[pg - 1] + 1) }?.takeIf { it.isNotBlank() && it != "$n" }
 
     /** Press channel n's direct select on the console (turning to its page first). */
     private fun pressChannel(n: Int) {
-        val pg = (n - 1) / 40 + 1; val k = (n - 1) % 40 + 1
+        val pg = show.bankOf(n) ?: return; val k = n - show.bankStart[pg - 1] + 1
         if (consolePage != pg) { congo.selectPage(pg); consolePage = pg }
         congo.selectKey(k, true); congo.selectKey(k, false)
     }
@@ -677,7 +677,7 @@ class FocoActivity : Activity() {
     }
 
     private fun selectChannels(list: List<Int>) {
-        selected.clear(); selected.addAll(list.filter { it in 1..show.maxChannel }); resync(); showTab()
+        selected.clear(); selected.addAll(list.filter { show.bankOf(it) != null }); resync(); showTab()
     }
 
     private fun clearSelection() { selected.clear(); congo.macro(show.macroClear); showTab() }
@@ -765,14 +765,83 @@ class FocoActivity : Activity() {
         val lt = text("${(intensity * 100).toInt()}%", 15f, t.ink, true).apply { gravity = Gravity.CENTER }
         val fd = Fader(this).apply {
             value = intensity; contentDescription = "Intensity"
-            onChange = { lv -> intensity = lv; lt.text = "${(lv * 100).toInt()}%"; congo.intensity(lv) }
+            onChange = { lv -> intensity = lv; lt.text = "${(lv * 100).toInt()}%"; congo.intensity(lv); noteLevel(lv) }
         }
         c.addView(text("LEVEL", 11f, t.sub, true).apply { gravity = Gravity.CENTER; letterSpacing = 0.12f }, lp(top = 4))
         c.addView(lt, lp(top = 3))
-        c.addView(key("Full", size = 13f).apply { onTap = { intensity = 1f; fd.value = 1f; lt.text = "100%"; congo.intensity(1f) } }, lp(h = dp(52), top = 4))
+        c.addView(key("Full", size = 13f).apply { onTap = { intensity = 1f; fd.value = 1f; lt.text = "100%"; congo.intensity(1f); noteLevel(1f) } }, lp(h = dp(52), top = 4))
         c.addView(fd, LinearLayout.LayoutParams(-1, 0, 1f))
-        c.addView(key("Out", size = 13f).apply { onTap = { intensity = 0f; fd.value = 0f; lt.text = "0%"; congo.intensity(0f) } }, lp(h = dp(52)))
+        c.addView(key("Out", size = 13f).apply { onTap = { intensity = 0f; fd.value = 0f; lt.text = "0%"; congo.intensity(0f); noteLevel(0f) } }, lp(h = dp(52)))
         return c
+    }
+
+    // ---------------------------------------------------------------- stage: the theatre's lighting plan
+
+    /** Levels the phone has set, by console channel (what the plan shows as a glow). */
+    private val chanLevel = HashMap<Int, Float>()
+    private var stageView: StageView? = null
+
+    private fun noteLevel(v: Float) { for (c in selected) chanLevel[c] = v; stageView?.invalidate() }
+
+    private fun fixChannel(f: IkcPlan.Fix) = show.fixtureChannel[f.id] ?: f.defaultChannel
+
+    private fun stageTab(): View {
+        val t = Look.t
+        val v = col().apply { setPadding(dp(10), 0, dp(10), dp(6)) }
+        v.addView(text("IKC Šentjur · tap lights to select · hold one to set its channel · pinch or double-tap to zoom", 11.5f, t.sub).apply { setPadding(dp(6), 0, dp(6), dp(4)); maxLines = 2 }, lp())
+        val sv = StageView(this).apply {
+            contentDescription = "Lighting plan of IKC Šentjur"
+            isSelected = { f -> fixChannel(f) in selected }
+            levelOf = { f -> chanLevel[fixChannel(f)] ?: 0f }
+            reachable = { f -> show.bankOf(fixChannel(f)) != null }
+            onTap = { f ->
+                val n = fixChannel(f)
+                if (show.bankOf(n) == null) toast("Channel $n isn't on a direct-select page — set the pages in Settings › Channels")
+                else { toggleChannel(n); stageFoot() }
+            }
+            onLong = { f -> setFixtureChannel(f) }
+        }
+        stageView = sv
+        // the plan in a raised panel, the level fader beside it
+        val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val frame = FrameLayout(this).apply {
+            background = GradientDrawable().apply { cornerRadius = dpf(Look.t.radius.coerceAtMost(18f)); setColor(Look.mix(t.bg, if (t.dark) Color.WHITE else Color.BLACK, if (t.dark) 0.04f else 0.025f)) }
+            clipToOutline = true
+            addView(sv, FrameLayout.LayoutParams(-1, -1))
+            addView(key("⤢", size = 16f, role = Key.Role.QUIET).apply { contentDescription = "Whole plan"; onTap = { sv.zoomOverview() } },
+                FrameLayout.LayoutParams(dp(50), dp(50), Gravity.TOP or Gravity.END))
+        }
+        body.addView(frame, LinearLayout.LayoutParams(0, -1, 1f))
+        body.addView(levelColumn(), LinearLayout.LayoutParams(dp(70), -1).apply { marginStart = dp(4) })
+        v.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val foot = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        selText = text("", 13f, t.ink, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(6), 0, dp(4), 0) }
+        foot.addView(selText, LinearLayout.LayoutParams(0, -2, 1f))
+        stageColour = key("Colour", size = 13f).apply { onTap = { show.tab = "colour"; build() } }
+        foot.addView(stageColour, LinearLayout.LayoutParams(dp(92), dp(54)))
+        foot.addView(key("Clear", size = 13f).apply { onTap = { selected.clear(); congo.macro(show.macroClear); stageFoot() } }, LinearLayout.LayoutParams(dp(84), dp(54)))
+        v.addView(foot, lp(top = 4))
+        stageFoot()
+        return v
+    }
+
+    private var stageColour: Key? = null
+
+    /** Update the line under the plan (and the plan) after the selection changes. */
+    private fun stageFoot() {
+        saySelection()
+        val leds = IkcPlan.fixtures.any { it.kind == IkcPlan.Kind.LED && fixChannel(it) in selected }
+        stageColour?.let { it.visibility = if (leds) View.VISIBLE else View.GONE }
+        stageView?.invalidate()
+    }
+
+    private fun setFixtureChannel(f: IkcPlan.Fix) {
+        val name = IkcPlan.battenName[f.id]?.let { "${f.id} / $it" } ?: f.id
+        askNumber("$name — console channel", fixChannel(f)) { n ->
+            if (n == f.defaultChannel) show.fixtureChannel.remove(f.id) else show.fixtureChannel[f.id] = n
+            show.save(); stageView?.invalidate()
+        }
     }
 
     private fun confirmMacro(title: String, msg: String, n: Int) {
@@ -969,11 +1038,12 @@ class FocoActivity : Activity() {
         for (n in listOf(6, 10, 20, 40)) mr.addView(key("$n", size = 16f).apply { on = show.masters == n; onTap = { show.masters = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
         v.addView(mr, lp(top = 6))
 
-        section("Channels on the Select tab")
-        note("Foco picks channels with the console's direct selects: 40 per page. On the Congo, set direct-select pages 1… to the type Channels, each on the next bank (page 1 = 1–40, page 2 = 41–80 …). Pages you don't use for channels stay free for palettes and presets.")
+        section("Channels on the Select and Stage tabs")
+        note("Foco picks channels with the console's direct selects: 40 per page. On the desk, set direct-select pages to the type Channels, each starting at the channel below. The defaults fit IKC Šentjur: page 1 = 1–40 and page 2 = 41–80 (circuits R1–R77), pages 3–5 = 131–250 (the RGBW LEDs). Pages you don't use for channels stay free for palettes and presets.")
         val cr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (n in 1..5) cr.addView(key("${n * 40}", "$n page" + if (n > 1) "s" else "", size = 15f).apply { on = show.channelPages == n; onTap = { saveSettings(); show.channelPages = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
+        for (n in 1..5) cr.addView(key("$n", if (n == 1) "page" else "pages", size = 15f).apply { on = show.channelPages == n; onTap = { saveSettings(); show.channelPages = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
         v.addView(cr, lp(top = 6))
+        val bankFields = (1..5).map { pg -> field("Page $pg starts at channel", show.bankStart[pg - 1].toString(), true).also { if (pg > show.channelPages) (it.parent as View).alpha = 0.45f } }
 
         section("Record, update and groups")
         note("Congo's OSC can't press Record itself, so Foco runs a macro for each. Record these macros once on the desk (Macro › Learn): " +
@@ -1012,6 +1082,7 @@ class FocoActivity : Activity() {
             show.macroGroup = mGrp.text.toString().toIntOrNull() ?: show.macroGroup
             show.macroClear = mClr.text.toString().toIntOrNull() ?: show.macroClear
             show.macroPreset = mPre.text.toString().toIntOrNull() ?: show.macroPreset
+            bankFields.forEachIndexed { i, e -> e.text.toString().toIntOrNull()?.takeIf { it in 1..9999 }?.let { show.bankStart[i] = it } }
             show.beamPage = (beam.text.toString().toIntOrNull() ?: show.beamPage).coerceIn(1, 5)
         }
         settingsSheet = sheet
@@ -1094,6 +1165,9 @@ class FocoActivity : Activity() {
         show.faderGroups.clear(); show.faderGroups["1:5"] = show.groups[0].id; show.groups[0].level = 0.6f
         show.faderGroups["1:6"] = show.groups[2].id; show.groups[2].level = 0.35f
         selected.addAll(listOf(9, 10, 11, 12, 13, 14))
+        listOf(19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30).forEach { chanLevel[it] = 0.8f }
+        listOf(37, 38, 39, 40, 41, 42, 43, 44).forEach { chanLevel[it] = 0.45f }
+        chanLevel[161] = 1f; chanLevel[171] = 1f; chanLevel[181] = 1f; chanLevel[76] = 0.6f
         lastCue = 3; intensity = 0.75f; hue = 0.085f; sat = 0.9f; pan = 0.62f; tilt = 0.4f
         show.spots[0] = 0.5f to 0.5f; show.spots[1] = 0.62f to 0.4f; show.spots[4] = 0.2f to 0.7f
     }

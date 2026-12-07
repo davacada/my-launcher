@@ -429,6 +429,13 @@ class TabIcon(c: Context, private val kind: String) : View(c) {
                 for (i in 0..2) { val a = Math.toRadians(90.0 + i * 120); p.style = Paint.Style.FILL; p.color = if (on) cols[i] else Look.alpha(cols[i], 0.55f)
                     cv.drawCircle(cx + cos(a).toFloat() * s * 0.38f, cy - sin(a).toFloat() * s * 0.38f, s * 0.5f, p) }
             }
+            "stage" -> {
+                // a stage with lights hanging over it
+                cv.drawRoundRect(cx - s, cy - s * 0.2f, cx + s, cy + s * 0.9f, 3 * d, 3 * d, p)
+                p.style = Paint.Style.FILL
+                for (i in -1..1) cv.drawCircle(cx + i * s * 0.6f, cy - s * 0.65f, 2.6f * d, p)
+                p.style = Paint.Style.STROKE
+            }
             "move" -> {
                 cv.drawCircle(cx, cy, s * 0.8f, p); cv.drawLine(cx, cy - s, cx, cy - s * 0.4f, p); cv.drawLine(cx, cy + s * 0.4f, cx, cy + s, p)
                 cv.drawLine(cx - s, cy, cx - s * 0.4f, cy, p); cv.drawLine(cx + s * 0.4f, cy, cx + s, cy, p)

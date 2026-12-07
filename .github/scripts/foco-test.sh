@@ -55,6 +55,12 @@ for th in clay neon; do
 done
 adb shell am start -S -n $P --es theme paper --es tab faders --ez demo true --es open name >/dev/null; sleep 4; adb exec-out screencap -p > f_box_paper_name.png
 adb shell am start -S -n $P --es theme console --ez settings true >/dev/null; sleep 4; adb exec-out screencap -p > f_box_console_settings.png
+# the Stage tab: the theatre plan
+for th in clay neon stage; do
+  adb shell am start -S -n $P --es theme $th --es tab stage --ez demo true --es host 10.0.2.2 >/dev/null; sleep 5; adb exec-out screencap -p > f_stage_${th}.png
+done
+adb shell am start -S -n $P --es theme clay --es tab stage --ez demo true >/dev/null; sleep 4
+adb shell input tap 450 1100; sleep 1; adb shell input tap 450 1100; sleep 2; adb exec-out screencap -p > f_stage_whole.png
 # the update button: check GitHub, then try installing (Foco needs "install unknown apps" first)
 adb shell appops set com.davacada.foco REQUEST_INSTALL_PACKAGES allow
 adb shell am start -S -n $P --es theme clay --ez update true >/dev/null; sleep 5; adb exec-out screencap -p > f_upd1.png; sleep 25; adb exec-out screencap -p > f_upd2.png

@@ -44,7 +44,15 @@ class Show(private val p: SharedPreferences) {
     var beamPage = p.getInt("beamPage2", 5)
     /** How many of the console's 5 direct-select pages hold channels (40 each): 5 → channels 1–200. */
     var channelPages = p.getInt("chPages", 5)
-    val maxChannel get() = channelPages * 40
+    /**
+     * Where each direct-select page starts (40 channels each). The default fits IKC Šentjur's rig:
+     * circuits R1–R77 on pages 1–2, the RGBW LEDs (CH131–CH241) on pages 3–5.
+     */
+    val bankStart = (p.getString("banks", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 5 } ?: listOf(1, 41, 131, 171, 211)).toIntArray()
+    /** The direct-select page (1–5) that holds channel [n], or null if it's on none of the channel pages. */
+    fun bankOf(n: Int): Int? = (0 until channelPages).firstOrNull { n >= bankStart[it] && n < bankStart[it] + 40 }?.plus(1)
+    /** Lights on the Stage tab given another console channel than the plan's number, by id ("R19", "CH131"). */
+    val fixtureChannel = HashMap<String, Int>()
     val channelNames = HashMap<Int, String>()
     val groups = ArrayList<Group>()
     /** Names given to master faders on the phone, by "page:master". */
@@ -78,6 +86,7 @@ class Show(private val p: SharedPreferences) {
             fun pair(x: String?) = x?.split(',')?.takeIf { it.size == 2 }?.let { (a, b) -> (a.toFloatOrNull() ?: return@let null) to (b.toFloatOrNull() ?: return@let null) }
             if (t.size >= 5) looks.add(Preset(t[0], t[1].split(',').mapNotNull { it.toIntOrNull() }.toMutableList(), t[2].toFloatOrNull(), pair(t[3]), pair(t[4])))
         }
+        p.getString("fixCh", null)?.split(';')?.forEach { e -> e.split('=').takeIf { it.size == 2 }?.let { (k, v) -> v.toIntOrNull()?.let { fixtureChannel[k] = it } } }
         p.getString("faderGroups", null)?.lines()?.forEach { l -> val t = l.split('\t'); if (t.size == 2) t[1].toLongOrNull()?.let { faderGroups[t[0]] = it } }
         p.getString("mNames", null)?.lines()?.forEach { l -> val t = l.split('\t'); if (t.size == 2 && t[1].isNotBlank()) masterNames[t[0]] = t[1] }
     }
@@ -92,6 +101,8 @@ class Show(private val p: SharedPreferences) {
             .putInt("mRec", macroRecord).putInt("mUpd", macroUpdate).putInt("mGrp", macroGroup).putInt("mClr", macroClear).putInt("mPre", macroPreset)
             .putString("looks", looks.joinToString("\n") { k -> "${clean(k.name)}\t${k.channels.joinToString(",")}\t${k.level ?: ""}\t${k.colour?.let { "${it.first},${it.second}" } ?: ""}\t${k.position?.let { "${it.first},${it.second}" } ?: ""}" })
             .putInt("beamPage2", beamPage).putInt("chPages", channelPages)
+            .putString("banks", bankStart.joinToString(","))
+            .putString("fixCh", fixtureChannel.entries.joinToString(";") { "${it.key}=${it.value}" })
             .putString("chNames", channelNames.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}\t${clean(it.value)}" })
             .putString("groups", groups.joinToString("\n") { "${clean(it.name)}\t${it.channels.joinToString(",")}\t${it.id}\t${it.level}" })
             .putString("faderGroups", faderGroups.entries.joinToString("\n") { "${it.key}\t${it.value}" })
