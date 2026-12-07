@@ -46,6 +46,8 @@ class Show(private val p: SharedPreferences) {
     /** The pad is a view of the stage from above: up = back. These turn it round if the heads hang the other way. */
     var flipTilt = p.getBoolean("flipTilt", true)
     var flipPan = p.getBoolean("flipPan", false)
+    /** Heads hung sideways: up/down on the pad moves pan, left/right moves tilt. */
+    var swapAxes = p.getBoolean("swapAxes", true)
     /** Where Foco last pointed the heads (pad coordinates), kept between uses. */
     var lastPan = p.getFloat("lastPan", 0.5f)
     var lastTilt = p.getFloat("lastTilt", 0.5f)
@@ -115,7 +117,7 @@ class Show(private val p: SharedPreferences) {
             .putString("theme", theme).putInt("masters", masters)
             .putInt("mRec", macroRecord).putInt("mUpd", macroUpdate).putInt("mGrp", macroGroup).putInt("mClr", macroClear).putInt("mPre", macroPreset)
             .putString("looks", looks.joinToString("\n") { k -> "${clean(k.name)}\t${k.channels.joinToString(",")}\t${k.level ?: ""}\t${k.colour?.let { "${it.first},${it.second}" } ?: ""}\t${k.position?.let { "${it.first},${it.second}" } ?: ""}" })
-            .putInt("beamPage2", beamPage).putInt("focusPage", focusPage).putBoolean("flipTilt", flipTilt).putBoolean("flipPan", flipPan)
+            .putInt("beamPage2", beamPage).putInt("focusPage", focusPage).putBoolean("flipTilt", flipTilt).putBoolean("flipPan", flipPan).putBoolean("swapAxes", swapAxes)
             .putFloat("lastPan", lastPan).putFloat("lastTilt", lastTilt).putString("moveSection", moveSection).putInt("chPages", channelPages)
             .putString("banks", bankStart.joinToString(",")).putBoolean("cobalt73", cobalt73).putBoolean("deskKeys", deskKeys)
             .putString("fixCh", fixtureChannel.entries.joinToString(";") { "${it.key}=${it.value}" })

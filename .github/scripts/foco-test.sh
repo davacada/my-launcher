@@ -44,7 +44,7 @@ adb shell am start -S -n $P --es theme clay --es tab stage --es host 10.0.2.2 --
 echo "MARK desk-keys" >> /tmp/osc.log
 adb shell am start -S -n $P --es theme clay --es tab cues --es host 10.0.2.2 --es press "'rec;upd;recgroup;recpreset'" >/dev/null; sleep 4
 echo "MARK pad" >> /tmp/osc.log
-adb shell am start -S -n $P --es theme clay --es tab move --es host 10.0.2.2 --es press "'pad:0.5:0.8;pad:0.3:0.2'" >/dev/null; sleep 4
+adb shell am start -S -n $P --es theme clay --es tab move --es host 10.0.2.2 --es press "'swap:1;pad:0.3:0.2'" >/dev/null; sleep 4
 echo "MARK group-fader" >> /tmp/osc.log
 adb shell am start -S -n $P --es theme clay --es tab faders --ez demo true --es host 10.0.2.2 --es press "'gfader:0:0.5;gfader:0:0.7'" >/dev/null; sleep 4
 adb exec-out screencap -p > f_group_faders.png
@@ -71,7 +71,8 @@ adb shell input tap 450 1100; sleep 1; adb shell input tap 450 1100; sleep 2; ad
 adb shell am start -S -n $P --es theme clay --es tab select --ez demo true --es open groupmenu >/dev/null; sleep 4; adb exec-out screencap -p > f_groupmenu.png
 adb shell am start -S -n $P --es theme neon --es tab select --ez demo true --es open groupmenu >/dev/null; sleep 4; adb exec-out screencap -p > f_groupmenu_neon.png
 adb shell am start -S -n $P --es theme neon --es tab cues --ez demo true --es open lookmenu >/dev/null; sleep 4; adb exec-out screencap -p > f_lookmenu.png
-for sec in position colour focus beam; do
+adb shell am start -S -n $P --es theme clay --es tab move --ez demo true >/dev/null; sleep 3; adb shell input tap 1000 330; sleep 2; adb exec-out screencap -p > f_orient.png
+for sec in position; do
   adb shell am start -S -n $P --es theme clay --es tab move --es section $sec --ez demo true >/dev/null; sleep 4; adb exec-out screencap -p > f_move_$sec.png
 done
 # the update button: check GitHub, then try installing (Foco needs "install unknown apps" first)

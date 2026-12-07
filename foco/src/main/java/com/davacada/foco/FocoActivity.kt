@@ -438,8 +438,21 @@ class FocoActivity : Activity() {
     private fun sendPosition(p: Float, t: Float) { positionTouched = true; show.lastPan = p; show.lastTilt = t; deskPanTilt(p, t) }
 
     /** Pad position → what the heads get: up on the pad is the back of the stage (turned round if the rig needs it). */
-    private fun deskPanTilt(p: Float, t: Float, now: Boolean = false) =
-        congo.panTilt(if (show.flipPan) 1 - p else p, if (show.flipTilt) 1 - t else t, now)
+    private fun deskPanTilt(p: Float, t: Float, now: Boolean = false) {
+        val h = if (show.flipPan) 1 - p else p          // left–right on the pad
+        val v = if (show.flipTilt) 1 - t else t         // back–front on the pad
+        if (show.swapAxes) congo.panTilt(v, h, now) else congo.panTilt(h, v, now)
+    }
+
+    /** Set which way the heads move, watching the stage: each choice applies straight away. */
+    private fun orientationMenu() {
+        fun again() { sendPosition(pan, tilt); orientationMenu() }
+        menu("Which way do the lights move?", "Move the pad and watch the stage. Change one thing at a time until up = back, down = front.", listOf(
+            Choice((if (show.swapAxes) "✓ " else "") + "Swap: up/down ↔ left/right") { show.swapAxes = !show.swapAxes; show.save(); again() },
+            Choice((if (show.flipTilt) "✓ " else "") + "Turn round up/down") { show.flipTilt = !show.flipTilt; show.save(); again() },
+            Choice((if (show.flipPan) "✓ " else "") + "Turn round left/right") { show.flipPan = !show.flipPan; show.save(); again() },
+            Choice("Done") { showTab() }))
+    }
 
     private fun looksRow(): View {
         val t = Look.t
@@ -1041,6 +1054,11 @@ class FocoActivity : Activity() {
             set(this@FocoActivity.pan, this@FocoActivity.tilt); fine = this@FocoActivity.fine; lock = padLock; contentDescription = "Position: up is the back of the stage"
             onChange = { p, tl -> pan = p; tilt = tl; sendPosition(p, tl) }
         }
+        val padFrame = FrameLayout(this).apply {
+            addView(pad, FrameLayout.LayoutParams(-1, -1))
+            addView(key("⟲", size = 18f, role = Key.Role.QUIET).apply { contentDescription = "Which way the lights move"; onTap = { orientationMenu() } },
+                FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(6), dp(6), 0) })
+        }
         val controls = col()
         // what the lower half shows
         val sec = show.moveSection
@@ -1086,11 +1104,11 @@ class FocoActivity : Activity() {
         controls.addView(levelRow(), lp(h = dp(54), top = 2))
         if (sideways) {
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            r.addView(pad, LinearLayout.LayoutParams(0, -1, 1f))
+            r.addView(padFrame, LinearLayout.LayoutParams(0, -1, 1f))
             r.addView(ScrollView(this).apply { addView(controls) }, LinearLayout.LayoutParams(0, -1, 1.2f))
             v.addView(r, LinearLayout.LayoutParams(-1, 0, 1f))
         } else {
-            v.addView(pad, LinearLayout.LayoutParams(-1, 0, 1f))
+            v.addView(padFrame, LinearLayout.LayoutParams(-1, 0, 1f))
             v.addView(controls, lp(top = 4))
         }
         return v
@@ -1249,6 +1267,7 @@ class FocoActivity : Activity() {
         fr.addView(key("Up = back", if (show.flipTilt) "tilt turned" else "tilt as is", size = 14f).apply { on = show.flipTilt; onTap = { saveSettings(); show.flipTilt = !show.flipTilt; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(60), 1f))
         fr.addView(key("Swap left/right", if (show.flipPan) "pan turned" else "pan as is", size = 14f).apply { on = show.flipPan; onTap = { saveSettings(); show.flipPan = !show.flipPan; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(60), 1f))
         v.addView(fr, lp(top = 6))
+        v.addView(row(key("Swap up/down ↔ left/right", if (show.swapAxes) "on — heads hung sideways" else "off", size = 14f).apply { on = show.swapAxes; onTap = { saveSettings(); show.swapAxes = !show.swapAxes; show.save(); root.removeView(sheet); openSettings() } } to 1f, h = 60), lp(top = 4))
         note("The pad is the stage seen from above: up is the back, down is the audience. If the heads go the wrong way, change these.")
         val focusF = field("Focus palettes page", show.focusPage.toString(), true)
         val beam = field("Beam palettes page", show.beamPage.toString(), true)
@@ -1383,6 +1402,7 @@ class FocoActivity : Activity() {
                 "master" -> congo.masterLevel(a[1].toInt(), a[2].toFloat())
                 "colour" -> congo.hueSat(a[1].toFloat(), a[2].toFloat())
                 "pantilt" -> congo.panTilt(a[1].toFloat(), a[2].toFloat())
+                "swap" -> { show.swapAxes = a[1] == "1" }
                 "pad" -> { pan = a[1].toFloat(); tilt = a[2].toFloat(); sendPosition(pan, tilt) }
                 "select" -> { congo.selectKey(a[1].toInt(), true); congo.selectKey(a[1].toInt(), false) }
                 "page" -> congo.selectPage(a[1].toInt())
