@@ -338,7 +338,7 @@ class FocoActivity : Activity() {
 
     /** Select channels on the console without rebuilding the screen (so a drag isn't interrupted). */
     private fun selectQuiet(list: List<Int>) {
-        selected.clear(); selected.addAll(list.filter { show.bankOf(it) != null }); resync()
+        selected.clear(); selected.addAll(list.filter { show.canSelect(it) }); resync()
     }
 
     private fun faderMenu(page: Int, x: Int) {
@@ -657,30 +657,46 @@ class FocoActivity : Activity() {
     private fun channelName(n: Int): String? = show.channelNames[n]
         ?: show.bankOf(n)?.let { pg -> consoleLabels[pg]?.get(n - show.bankStart[pg - 1] + 1) }?.takeIf { it.isNotBlank() && it != "$n" }
 
-    /** Press channel n's direct select on the console (turning to its page first). */
+    /** Add channel n to the console's selection: by number on Cobalt 7.3+, else its direct-select key. */
     private fun pressChannel(n: Int) {
+        if (show.cobalt73) { congo.chanAdd(n); return }
         val pg = show.bankOf(n) ?: return; val k = n - show.bankStart[pg - 1] + 1
         if (consolePage != pg) { congo.selectPage(pg); consolePage = pg }
         congo.selectKey(k, true); congo.selectKey(k, false)
     }
 
     private fun toggleChannel(n: Int) {
-        if (n in selected) { selected.remove(n); resync() }   // the console can only clear, so clear and pick the rest again
+        if (show.cobalt73) {
+            if (n in selected) { selected.remove(n); congo.chanSubtract(n) }
+            else { if (selected.isEmpty()) congo.chanSelect(n) else congo.chanAdd(n); selected.add(n) }
+        }
+        else if (n in selected) { selected.remove(n); resync() }   // without 7.3 the console can only clear, so clear and pick the rest again
         else { selected.add(n); pressChannel(n) }
         chKeys[n]?.on = n in selected
         sayGroupsAndBanks()
     }
 
     private fun resync() {
+        if (show.cobalt73) {
+            // select the first (replacing whatever the desk had), add the rest
+            val l = selected.toList()
+            if (l.isEmpty()) consoleClear() else { congo.chanSelect(l[0]); for (c in l.drop(1)) congo.chanAdd(c) }
+            return
+        }
         congo.macro(show.macroClear)
         for (c in selected) pressChannel(c)
     }
 
-    private fun selectChannels(list: List<Int>) {
-        selected.clear(); selected.addAll(list.filter { show.bankOf(it) != null }); resync(); showTab()
+    /** Empty the console's channel selection. */
+    private fun consoleClear() {
+        if (show.cobalt73) { congo.chanSelect(1); congo.chanSubtract(1) } else congo.macro(show.macroClear)
     }
 
-    private fun clearSelection() { selected.clear(); congo.macro(show.macroClear); showTab() }
+    private fun selectChannels(list: List<Int>) {
+        selected.clear(); selected.addAll(list.filter { show.canSelect(it) }); resync(); showTab()
+    }
+
+    private fun clearSelection() { selected.clear(); consoleClear(); showTab() }
 
     private fun sayGroupsAndBanks() { root.removeCallbacks(rebuildSelect); root.postDelayed(rebuildSelect, 500); saySelection() }
     private val rebuildSelect = Runnable { if (show.tab == "select") { val sv = findScroll(); val y = sv?.scrollY ?: 0; showTab(); findScroll()?.post { findScroll()?.scrollTo(0, y) } } }
@@ -793,10 +809,10 @@ class FocoActivity : Activity() {
             contentDescription = "Lighting plan of IKC Šentjur"
             isSelected = { f -> fixChannel(f) in selected }
             levelOf = { f -> chanLevel[fixChannel(f)] ?: 0f }
-            reachable = { f -> show.bankOf(fixChannel(f)) != null }
+            reachable = { f -> show.canSelect(fixChannel(f)) }
             onTap = { f ->
                 val n = fixChannel(f)
-                if (show.bankOf(n) == null) toast("Channel $n isn't on a direct-select page — set the pages in Settings › Channels")
+                if (!show.canSelect(n)) toast(if (show.cobalt73) "Channel $n is outside 1–512" else "Channel $n isn't on a direct-select page — set the pages in Settings › Channels")
                 else { toggleChannel(n); stageFoot() }
             }
             onLong = { f -> setFixtureChannel(f) }
@@ -820,7 +836,7 @@ class FocoActivity : Activity() {
         foot.addView(selText, LinearLayout.LayoutParams(0, -2, 1f))
         stageColour = key("Colour", size = 13f).apply { onTap = { show.tab = "colour"; build() } }
         foot.addView(stageColour, LinearLayout.LayoutParams(dp(92), dp(54)))
-        foot.addView(key("Clear", size = 13f).apply { onTap = { selected.clear(); congo.macro(show.macroClear); stageFoot() } }, LinearLayout.LayoutParams(dp(84), dp(54)))
+        foot.addView(key("Clear", size = 13f).apply { onTap = { selected.clear(); consoleClear(); stageFoot() } }, LinearLayout.LayoutParams(dp(84), dp(54)))
         v.addView(foot, lp(top = 4))
         stageFoot()
         return v
@@ -1037,6 +1053,14 @@ class FocoActivity : Activity() {
         val mr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (n in listOf(6, 10, 20, 40)) mr.addView(key("$n", size = 16f).apply { on = show.masters == n; onTap = { show.masters = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
         v.addView(mr, lp(top = 6))
+
+        section("Console software")
+        val sw = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        sw.addView(key("Cobalt 7.3+", "select by number", size = 14f).apply { on = show.cobalt73; onTap = { saveSettings(); show.cobalt73 = true; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(62), 1f))
+        sw.addView(key("Older", "Congo · Cobalt 7.1", size = 14f).apply { on = !show.cobalt73; onTap = { saveSettings(); show.cobalt73 = false; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(62), 1f))
+        v.addView(sw, lp(top = 6))
+        note(if (show.cobalt73) "Foco selects channels 1–512 by number — no direct-select setup needed. The pages below only decide which 40 channels each Select-tab page shows."
+            else "Older software can't select channels by number, so Foco uses the console's direct selects (set up below).")
 
         section("Channels on the Select and Stage tabs")
         note("Foco picks channels with the console's direct selects: 40 per page. On the desk, set direct-select pages to the type Channels, each starting at the channel below. The defaults fit IKC Šentjur: page 1 = 1–40 and page 2 = 41–80 (circuits R1–R77), pages 3–5 = 131–250 (the RGBW LEDs). Pages you don't use for channels stay free for palettes and presets.")

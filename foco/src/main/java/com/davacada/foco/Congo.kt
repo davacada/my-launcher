@@ -30,6 +30,11 @@ class Congo(private val link: OscLink) {
     fun selectPage(p: Int) = link.send("/directselects/page/$p")
     fun selectKey(k: Int, down: Boolean) = trigger("/directselects/key/$k", down)
 
+    // channels by number (Cobalt 7.3 and newer)
+    fun chanSelect(n: Int) = link.send("/cobalt/chan/select", n)
+    fun chanAdd(n: Int) = link.send("/cobalt/chan/add", n)
+    fun chanSubtract(n: Int) = link.send("/cobalt/chan/subtract", n)
+
     // what's selected on the console
     // drags are coalesced; [now] sends at once, in order with keys and macros (for looks and presets)
     fun intensity(v: Float, now: Boolean = false) = if (now) link.send("/parameter/intensity", v) else link.sendLatest("/parameter/intensity", v)

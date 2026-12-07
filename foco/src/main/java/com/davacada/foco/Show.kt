@@ -50,6 +50,10 @@ class Show(private val p: SharedPreferences) {
      */
     val bankStart = (p.getString("banks", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 5 } ?: listOf(1, 41, 131, 171, 211)).toIntArray()
     /** The direct-select page (1–5) that holds channel [n], or null if it's on none of the channel pages. */
+    /** Cobalt 7.3 or newer: channels are selected by number (no direct-select pages needed). */
+    var cobalt73 = p.getBoolean("cobalt73", true)
+    /** Can Foco select channel [n] on the console? */
+    fun canSelect(n: Int) = if (cobalt73) n in 1..512 else bankOf(n) != null
     fun bankOf(n: Int): Int? = (0 until channelPages).firstOrNull { n >= bankStart[it] && n < bankStart[it] + 40 }?.plus(1)
     /** Lights on the Stage tab given another console channel than the plan's number, by id ("R19", "CH131"). */
     val fixtureChannel = HashMap<String, Int>()
@@ -101,7 +105,7 @@ class Show(private val p: SharedPreferences) {
             .putInt("mRec", macroRecord).putInt("mUpd", macroUpdate).putInt("mGrp", macroGroup).putInt("mClr", macroClear).putInt("mPre", macroPreset)
             .putString("looks", looks.joinToString("\n") { k -> "${clean(k.name)}\t${k.channels.joinToString(",")}\t${k.level ?: ""}\t${k.colour?.let { "${it.first},${it.second}" } ?: ""}\t${k.position?.let { "${it.first},${it.second}" } ?: ""}" })
             .putInt("beamPage2", beamPage).putInt("chPages", channelPages)
-            .putString("banks", bankStart.joinToString(","))
+            .putString("banks", bankStart.joinToString(",")).putBoolean("cobalt73", cobalt73)
             .putString("fixCh", fixtureChannel.entries.joinToString(";") { "${it.key}=${it.value}" })
             .putString("chNames", channelNames.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}\t${clean(it.value)}" })
             .putString("groups", groups.joinToString("\n") { "${clean(it.name)}\t${it.channels.joinToString(",")}\t${it.id}\t${it.level}" })
