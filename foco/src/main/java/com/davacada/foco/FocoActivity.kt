@@ -490,7 +490,7 @@ class FocoActivity : Activity() {
         }
         dialog().setTitle(if (old == null) "Save look" else "Update ${old.name}").setMessage("Channels " + ranges(chans)).setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Save") { _, _ -> store(build()); showTab() }
-            .setNeutralButton("Save + Congo preset") { _, _ -> val p = build(); store(p); recordPreset(p) }
+            .setNeutralButton("Save + on desk") { _, _ -> val p = build(); store(p); recordPreset(p) }
             .setNegativeButton("Cancel", null).show()
         name.requestFocus()
     }
@@ -499,7 +499,7 @@ class FocoActivity : Activity() {
     private fun recordPreset(k: Preset) {
         applyLook(k)
         congo.macro(show.macroPreset)
-        toast("Recorded ${k.name} as the next preset on the Congo (macro ${show.macroPreset})")
+        toast("Saved ${k.name} on the desk as the next preset (macro ${show.macroPreset})")
         showTab()
     }
 
@@ -507,7 +507,7 @@ class FocoActivity : Activity() {
         val opts = listOf<Pair<String, () -> Unit>>(
             "Put on stage" to { applyLook(k) },
             "Update from the stage now" to { if (selected.isEmpty()) selectQuiet(k.channels); saveLook(k) },
-            "Record it as a Congo preset (macro ${show.macroPreset})" to { recordPreset(k) },
+            "Save on desk as a preset (macro ${show.macroPreset})" to { recordPreset(k) },
             "Rename" to { askName("Rename look", k.name, null) { n -> if (!n.isNullOrBlank()) { k.name = n.trim(); show.save(); showTab() } } },
             "Delete" to { show.looks.remove(k); show.save(); showTab() })
         dialog().setTitle(k.name).setMessage("Channels " + ranges(k.channels.sorted()))
@@ -538,7 +538,7 @@ class FocoActivity : Activity() {
 
     private fun recordCue() {
         val nextStep = (show.cues.maxOfOrNull { it.step } ?: (lastCue ?: 0)) + 1
-        askText("Record cue", "Records the console's live look as a new step (Congo macro ${show.macroRecord}). Name it:", "") { name ->
+        askText("Record cue", "Records the console's live look as a new step (desk macro ${show.macroRecord}). Name it:", "") { name ->
             congo.macro(show.macroRecord)
             show.cues.add(Cue(nextStep, name)); show.cues.sortBy { it.step }; show.save()
             lastCue = nextStep; showTab()
@@ -547,7 +547,7 @@ class FocoActivity : Activity() {
 
     private fun updateCue() {
         val c = lastCue
-        dialog().setTitle("Update cue").setMessage("Save the changes on stage into ${if (c != null) "step $c" else "the live step"}? (Congo macro ${show.macroUpdate})")
+        dialog().setTitle("Update cue").setMessage("Save the changes on stage into ${if (c != null) "step $c" else "the live step"}? (desk macro ${show.macroUpdate})")
             .setPositiveButton("Update") { _, _ -> congo.macro(show.macroUpdate) }.setNegativeButton("Cancel", null).show()
     }
 
@@ -732,7 +732,7 @@ class FocoActivity : Activity() {
         box.addView(name)
         dialog().setTitle("New group").setMessage("Channels " + ranges(selected.sorted())).setView(box)
             .setPositiveButton("Save") { _, _ -> addGroup(name.text.toString(), false) }
-            .setNeutralButton("Save + record on Congo") { _, _ -> addGroup(name.text.toString(), true) }
+            .setNeutralButton("Save + on desk") { _, _ -> addGroup(name.text.toString(), true) }
             .setNegativeButton("Cancel", null).show()
     }
 
@@ -751,7 +751,7 @@ class FocoActivity : Activity() {
             .setView(box)
             .setPositiveButton("Save name") { _, _ -> g.name = name.text.toString().trim().ifBlank { g.name }; show.save(); showTab() }
             .setNeutralButton("More…") { _, _ ->
-                val opts = arrayOf("Use the current selection (${selected.size} channels)", "Record it on the Congo (macro ${show.macroGroup})", "Delete the group")
+                val opts = arrayOf("Use the current selection (${selected.size} channels)", "Save on desk (macro ${show.macroGroup})", "Delete the group")
                 dialog().setTitle(g.name).setItems(opts) { _, i ->
                     when (i) {
                         0 -> if (selected.isNotEmpty()) { g.channels.clear(); g.channels.addAll(selected.sorted()); show.save(); showTab() }
@@ -1032,12 +1032,12 @@ class FocoActivity : Activity() {
         v.addView(row(key("Test connection", if (link.replying) "console replied ✓" else null, size = 14f).apply { onTap = { saveSettings(); congo.refresh(); postDelayed({ updateStatus(); sub = if (link.replying) "console replied ✓" else "no reply yet — see below"; invalidate() }, 1500) } } to 1f, h = 58), lp(top = 4))
         note("One time, on the desk (Cobalt: Browser › General Settings › Play Settings › Show Control › OSC; Congo: the same place):\n" +
             "1 · Activate OSC: On\n" +
-            "2 · Input Port: ${show.sendPort}  — if your desk shows another number, put that number in Advanced › Congo OSC port\n" +
+            "2 · Input Port: ${show.sendPort}  — if your desk shows another number, put that number in Advanced › Desk OSC port\n" +
             "3 · Output Port: ${show.listenPort}\n" +
             "4 · Output IPs: ${OscLink.phoneIp()}  (this phone — then names and levels show here)\n" +
             "The ETC app doesn't need this because it uses ETC's own connection; Foco uses the desk's OSC remote (Congo 6.3+ or Cobalt).")
         // ports: rarely changed, so tucked away
-        val sp = field("Congo OSC port", show.sendPort.toString(), true)
+        val sp = field("Desk OSC port", show.sendPort.toString(), true)
         val lpt = field("Phone listens on", show.listenPort.toString(), true)
         val portRows = listOf(sp.parent as View, lpt.parent as View)
         portRows.forEach { it.visibility = View.GONE }
@@ -1069,14 +1069,14 @@ class FocoActivity : Activity() {
         v.addView(cr, lp(top = 6))
         val bankFields = (1..5).map { pg -> field("Page $pg starts at channel", show.bankStart[pg - 1].toString(), true).also { if (pg > show.channelPages) (it.parent as View).alpha = 0.45f } }
 
-        section("Record, update and groups")
-        note("Congo's OSC can't press Record itself, so Foco runs a macro for each. Record these macros once on the desk (Macro › Learn): " +
-            "Record = record the live look as the next step · Update = update the live step · Record group = record the selection as the next group · Clear = clear the selection · Record preset = record the selection as the next preset.")
-        val mRec = field("Record cue macro", show.macroRecord.toString(), true)
-        val mUpd = field("Update cue macro", show.macroUpdate.toString(), true)
-        val mGrp = field("Record group macro", show.macroGroup.toString(), true)
-        val mClr = field("Clear selection macro", show.macroClear.toString(), true)
-        val mPre = field("Record preset macro", show.macroPreset.toString(), true)
+        section("Saving on the desk")
+        note("Foco saves things on the desk by running a macro you make once on the desk — one for each job below. A macro that doesn't exist on the desk simply does nothing; everything is still saved in Foco.\n" +
+            "Record cue = record the live look as the next step · Update cue = update the live step · Save group on desk = record the selection as the next group · Save preset on desk = record the selection as the next preset · Clear selection = only needed on older software.")
+        val mRec = field("Record cue — macro", show.macroRecord.toString(), true)
+        val mUpd = field("Update cue — macro", show.macroUpdate.toString(), true)
+        val mGrp = field("Save group on desk — macro", show.macroGroup.toString(), true)
+        val mClr = field("Clear selection — macro", show.macroClear.toString(), true)
+        val mPre = field("Save preset on desk — macro", show.macroPreset.toString(), true)
         val beam = field("Beam palettes page", show.beamPage.toString(), true)
         note("If it's a page not used for channels, the Move tab gets a Beam key that opens it — put gobo, zoom, focus and prism palettes there.")
 
