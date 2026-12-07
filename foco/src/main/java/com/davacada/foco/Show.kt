@@ -20,10 +20,19 @@ class Preset(var name: String, val channels: MutableList<Int>, var level: Float?
 /** What Foco remembers between uses: the console, the theme, the macro numbers, cue names and saved positions. */
 class Show(private val p: SharedPreferences) {
     var host = p.getString("host", "") ?: ""
-    var sendPort = p.getInt("sendPort", 7000)
+    // Congo's defaults: it listens on 8000 (Input Port) and sends to 7000 (Output Port)
+    var sendPort = p.getInt("sendPort", 8000)
     /** Consoles used before, newest first. */
     val recentHosts = ArrayList((p.getString("recent", "") ?: "").split(',').filter { it.isNotBlank() })
-    var listenPort = p.getInt("listenPort", 8000)
+    var listenPort = p.getInt("listenPort", 7000)
+
+    init {
+        // early builds had the two ports the wrong way round: swap them once
+        if (!p.getBoolean("ports2", false)) {
+            if (sendPort == 7000 && listenPort == 8000) { sendPort = 8000; listenPort = 7000 }
+            p.edit().putBoolean("ports2", true).putInt("sendPort", sendPort).putInt("listenPort", listenPort).apply()
+        }
+    }
     var theme = p.getString("theme", "clay") ?: "clay"
     var masters = p.getInt("masters", 10)
     var macroRecord = p.getInt("mRec", 901)

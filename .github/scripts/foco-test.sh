@@ -4,7 +4,7 @@ adb shell settings put global hide_error_dialogs 1
 adb install -r foco/build/outputs/apk/debug/foco-debug.apk || exit 1
 cat > /tmp/osc_listen.py <<'PY'
 import socket, struct, sys
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 7000)); s.settimeout(1)
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 8000)); s.settimeout(1)
 out = open("/tmp/osc.log", "a")
 def rs(b, i):
     e = b.index(b"\0", i); v = b[i:e].decode(); i = e + 1; i += (4 - i % 4) % 4; return v, i

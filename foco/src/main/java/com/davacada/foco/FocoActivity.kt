@@ -945,10 +945,12 @@ class FocoActivity : Activity() {
         }, LinearLayout.LayoutParams(0, dp(60), 1f))
         v.addView(pick, lp(top = 8))
         v.addView(row(key("Test connection", if (link.replying) "console replied ✓" else null, size = 14f).apply { onTap = { saveSettings(); congo.refresh(); postDelayed({ updateStatus(); sub = if (link.replying) "console replied ✓" else "no reply yet — see below"; invalidate() }, 1500) } } to 1f, h = 58), lp(top = 4))
-        note("One time, on the Congo: Browser › General Settings › Play Settings › Show Control.\n" +
-            "1 · Turn OSC on (receive port ${show.sendPort}).\n" +
-            "2 · Set OSC output to this phone, ${OscLink.phoneIp()}, port ${show.listenPort} — then names and fader levels show here.\n" +
-            "The ETC app doesn't need this because it uses ETC's own connection; Foco uses the console's open OSC remote. Needs Congo 6.3 or newer.")
+        note("One time, on the Congo: Browser › General Settings › Play Settings › Show Control:\n" +
+            "1 · Activate OSC: On\n" +
+            "2 · Input Port: ${show.sendPort}  (Congo listens here)\n" +
+            "3 · Output Port: ${show.listenPort}\n" +
+            "4 · Output IPs: ${OscLink.phoneIp()}  (this phone — then names and levels show here)\n" +
+            "The ETC app doesn't need this because it uses ETC's own connection; Foco uses the console's OSC remote. Needs Congo 6.3 or newer.")
         // ports: rarely changed, so tucked away
         val sp = field("Congo OSC port", show.sendPort.toString(), true)
         val lpt = field("Phone listens on", show.listenPort.toString(), true)
@@ -1003,8 +1005,8 @@ class FocoActivity : Activity() {
         sheet.addView(sc, FrameLayout.LayoutParams(-1, -1))
         sheet.tag = Runnable {
             show.host = ip.text.toString().trim()
-            show.sendPort = sp.text.toString().toIntOrNull() ?: 7000
-            show.listenPort = lpt.text.toString().toIntOrNull() ?: 8000
+            show.sendPort = sp.text.toString().toIntOrNull() ?: 8000
+            show.listenPort = lpt.text.toString().toIntOrNull() ?: 7000
             show.macroRecord = mRec.text.toString().toIntOrNull() ?: show.macroRecord
             show.macroUpdate = mUpd.text.toString().toIntOrNull() ?: show.macroUpdate
             show.macroGroup = mGrp.text.toString().toIntOrNull() ?: show.macroGroup
