@@ -44,6 +44,12 @@ class Congo(private val link: OscLink) {
     // effects
     fun tap(x: Int = 1) = link.send("/effects/tap/$x")
 
+    // desk keys (Cobalt 7.3 and newer): 1 = pressed, 0 = released, like a finger on the key
+    fun key(name: String, down: Boolean) = link.send("/cobalt/key/$name", if (down) 1f else 0f)
+    fun press(name: String) { key(name, true); key(name, false) }
+    /** Hold [hold] and tap [tap] — the desk's "A & B". */
+    fun combo(hold: String, tap: String) { key(hold, true); press(tap); key(hold, false) }
+
     // macros (record, update, record group, clear) and other Congo action macros
     fun macro(n: Int) = macroLine("Macro $n")
     private fun macroLine(s: String) = link.send("/actionmacro", s)

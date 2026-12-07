@@ -505,8 +505,8 @@ class FocoActivity : Activity() {
     /** Make it a real preset on the console too: put it on stage, then run the record-preset macro. */
     private fun recordPreset(k: Preset) {
         applyLook(k)
-        congo.macro(show.macroPreset)
-        toast("Saved ${k.name} on the desk as the next preset (macro ${show.macroPreset})")
+        deskRecordPreset()
+        toast("${k.name} recorded on the desk as a preset")
         showTab()
     }
 
@@ -514,7 +514,7 @@ class FocoActivity : Activity() {
         menu(k.name, "Channels " + ranges(k.channels.sorted()), listOf(
             Choice("Put on stage") { applyLook(k) },
             Choice("Update from the stage now") { if (selected.isEmpty()) selectQuiet(k.channels); saveLook(k) },
-            Choice("Save on desk as a preset (macro ${show.macroPreset})") { recordPreset(k) },
+            Choice(if (show.direct) "Record on the desk as a preset" else "Record on the desk as a preset (macro ${show.macroPreset})") { recordPreset(k) },
             Choice("Rename") { askName("Rename look", k.name, null) { n -> if (!n.isNullOrBlank()) { k.name = n.trim(); show.save(); showTab() } } },
             Choice("Delete", danger = true) { show.looks.remove(k); show.save(); showTab() }))
     }
@@ -543,8 +543,8 @@ class FocoActivity : Activity() {
 
     private fun recordCue() {
         val nextStep = (show.cues.maxOfOrNull { it.step } ?: (lastCue ?: 0)) + 1
-        askText("Record cue", "Records the console's live look as a new step (desk macro ${show.macroRecord}). Name it:", "") { name ->
-            congo.macro(show.macroRecord)
+        askText("Record cue", "Records the console's live look as a new step (${how(show.macroRecord)}). Name it:", "") { name ->
+            deskRecordCue()
             show.cues.add(Cue(nextStep, name)); show.cues.sortBy { it.step }; show.save()
             lastCue = nextStep; showTab()
         }
@@ -552,8 +552,8 @@ class FocoActivity : Activity() {
 
     private fun updateCue() {
         val c = lastCue
-        dialog().setTitle("Update cue").setMessage("Save the changes on stage into ${if (c != null) "step $c" else "the live step"}? (desk macro ${show.macroUpdate})")
-            .setPositiveButton("Update") { _, _ -> congo.macro(show.macroUpdate) }.setNegativeButton("Cancel", null).show()
+        dialog().setTitle("Update cue").setMessage("Save the changes on stage into ${if (c != null) "step $c" else "the live step"}? (${how(show.macroUpdate)})")
+            .setPositiveButton("Update") { _, _ -> deskUpdate() }.setNegativeButton("Cancel", null).show()
     }
 
     private fun editCue(c: Cue?) {
@@ -744,7 +744,7 @@ class FocoActivity : Activity() {
     private fun addGroup(name: String, record: Boolean) {
         show.groups.add(Group(name.trim().ifBlank { "Group ${show.groups.size + 1}" }, selected.sorted().toMutableList()))
         show.save()
-        if (record) congo.macro(show.macroGroup)
+        if (record) deskRecordGroup()
         showTab()
     }
 
@@ -757,7 +757,7 @@ class FocoActivity : Activity() {
         list.add(Choice("Rename") { askName("Rename group", g.name, null) { n -> if (!n.isNullOrBlank()) { g.name = n.trim(); show.save(); showTab() } } })
         if (selected.isNotEmpty() && selected != g.channels.toSet())
             list.add(Choice("Use the current selection (${selected.size} ch)") { g.channels.clear(); g.channels.addAll(selected.sorted()); show.save(); showTab() })
-        list.add(Choice("Save on desk (macro ${show.macroGroup})") { selectChannels(g.channels); congo.macro(show.macroGroup) })
+        list.add(Choice(if (show.direct) "Record on the desk" else "Record on the desk (macro ${show.macroGroup})") { selectChannels(g.channels); deskRecordGroup(); toast("${g.name} recorded on the desk as a group") })
         list.add(Choice("Delete", danger = true) { show.groups.remove(g); show.faderGroups.values.removeAll { it == g.id }; show.save(); showTab() })
         menu(g.name, "Channels " + ranges(g.channels.sorted()), list)
     }
@@ -792,12 +792,12 @@ class FocoActivity : Activity() {
             })
         }, lp(top = 4))
         val nextStep = (show.cues.maxOfOrNull { it.step } ?: (lastCue ?: 0)) + 1
-        dialog().setTitle("Add ${g.name} to a cue").setMessage("Puts the group on stage at this level, then records step $nextStep (desk macro ${show.macroRecord}).")
+        dialog().setTitle("Add ${g.name} to a cue").setMessage("Puts the group on stage at this level, then records step $nextStep (${how(show.macroRecord)}).")
             .setView(box)
             .setPositiveButton("Record") { _, _ ->
                 selectQuiet(g.channels)
                 g.level = level; intensity = level; congo.intensity(level, now = true); noteLevel(level)
-                congo.macro(show.macroRecord)
+                deskRecordCue()
                 show.cues.add(Cue(nextStep, name.text.toString().trim().ifBlank { g.name })); show.cues.sortBy { it.step }; show.save()
                 lastCue = nextStep; showTab()
             }.setNegativeButton("Cancel", null).show()
@@ -831,6 +831,18 @@ class FocoActivity : Activity() {
         dlg = dialog().setView(ScrollView(this).apply { addView(box) }).setNegativeButton("Cancel", null).create()
         dlg.show()
     }
+
+    // ---- recording on the desk: its own keys on Cobalt 7.3+, else the macros from Settings
+    /** Record the live look as the next cue: the desk's [RECORD]. */
+    private fun deskRecordCue() = if (show.direct) congo.press("Record") else congo.macro(show.macroRecord)
+    /** Update the live cue: [UPDATE]. */
+    private fun deskUpdate() = if (show.direct) congo.press("Update") else congo.macro(show.macroUpdate)
+    /** Record the selected channels as a group: [RECORD] & [GROUP]. */
+    private fun deskRecordGroup() = if (show.direct) congo.combo("Record", "Group") else congo.macro(show.macroGroup)
+    /** Record the selection as a preset: [RECORD] & [PRESET]. */
+    private fun deskRecordPreset() = if (show.direct) congo.combo("Record", "Preset") else congo.macro(show.macroPreset)
+    /** How it's done, for the pop-ups. */
+    private fun how(macro: Int) = if (show.direct) "on the desk" else "desk macro $macro"
 
     private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
 
@@ -1151,14 +1163,19 @@ class FocoActivity : Activity() {
         v.addView(cr, lp(top = 6))
         val bankFields = (1..5).map { pg -> field("Page $pg starts at channel", show.bankStart[pg - 1].toString(), true).also { if (pg > show.channelPages) (it.parent as View).alpha = 0.45f } }
 
-        section("Saving on the desk")
-        note("Foco saves things on the desk by running a macro you make once on the desk — one for each job below. A macro that doesn't exist on the desk simply does nothing; everything is still saved in Foco.\n" +
-            "Record cue = record the live look as the next step · Update cue = update the live step · Save group on desk = record the selection as the next group · Save preset on desk = record the selection as the next preset · Clear selection = only needed on older software.")
+        section("Recording on the desk")
+        val how = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        how.addView(key("Desk keys", "Cobalt 7.3+", size = 14f).apply { on = show.deskKeys; onTap = { saveSettings(); show.deskKeys = true; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(62), 1f))
+        how.addView(key("Macros", "your own", size = 14f).apply { on = !show.deskKeys; onTap = { saveSettings(); show.deskKeys = false; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(62), 1f))
+        v.addView(how, lp(top = 6))
+        note(if (show.direct) "Foco presses the desk's own keys: Record = [RECORD] (next cue), Update = [UPDATE], a group = [RECORD] & [GROUP], a look as preset = [RECORD] & [PRESET]. Keep the Main Playback or Live tab in front on the desk — Record and Update work on the tab that's in front."
+            else "Foco runs a macro you record once on the desk for each job (a macro that doesn't exist simply does nothing). On Cobalt 7.3+ you can use the desk keys instead.")
         val mRec = field("Record cue — macro", show.macroRecord.toString(), true)
         val mUpd = field("Update cue — macro", show.macroUpdate.toString(), true)
-        val mGrp = field("Save group on desk — macro", show.macroGroup.toString(), true)
+        val mGrp = field("Record group — macro", show.macroGroup.toString(), true)
         val mClr = field("Clear selection — macro", show.macroClear.toString(), true)
-        val mPre = field("Save preset on desk — macro", show.macroPreset.toString(), true)
+        val mPre = field("Record preset — macro", show.macroPreset.toString(), true)
+        if (show.direct) listOf(mRec, mUpd, mGrp, mClr, mPre).forEach { (it.parent as View).visibility = View.GONE }
         val beam = field("Beam palettes page", show.beamPage.toString(), true)
         note("If it's a page not used for channels, the Move tab gets a Beam key that opens it — put gobo, zoom, focus and prism palettes there.")
 
@@ -1296,6 +1313,10 @@ class FocoActivity : Activity() {
                 "refresh" -> congo.refresh()
                 "ch" -> toggleChannel(a[1].toInt())
                 "clear" -> clearSelection()
+                "rec" -> deskRecordCue()
+                "upd" -> deskUpdate()
+                "recgroup" -> deskRecordGroup()
+                "recpreset" -> deskRecordPreset()
                 "look" -> show.looks.getOrNull(a[1].toInt())?.let { applyLook(it) }
                 "preset" -> show.looks.getOrNull(a[1].toInt())?.let { recordPreset(it) }
                 "gfader" -> show.groups.getOrNull(a[1].toInt())?.let { groupLevel(it, a[2].toFloat()) }
