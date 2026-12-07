@@ -945,12 +945,12 @@ class FocoActivity : Activity() {
         }, LinearLayout.LayoutParams(0, dp(60), 1f))
         v.addView(pick, lp(top = 8))
         v.addView(row(key("Test connection", if (link.replying) "console replied ✓" else null, size = 14f).apply { onTap = { saveSettings(); congo.refresh(); postDelayed({ updateStatus(); sub = if (link.replying) "console replied ✓" else "no reply yet — see below"; invalidate() }, 1500) } } to 1f, h = 58), lp(top = 4))
-        note("One time, on the Congo: Browser › General Settings › Play Settings › Show Control:\n" +
+        note("One time, on the desk (Cobalt: Browser › General Settings › Play Settings › Show Control › OSC; Congo: the same place):\n" +
             "1 · Activate OSC: On\n" +
-            "2 · Input Port: ${show.sendPort}  (Congo listens here)\n" +
+            "2 · Input Port: ${show.sendPort}  — if your desk shows another number, put that number in Advanced › Congo OSC port\n" +
             "3 · Output Port: ${show.listenPort}\n" +
             "4 · Output IPs: ${OscLink.phoneIp()}  (this phone — then names and levels show here)\n" +
-            "The ETC app doesn't need this because it uses ETC's own connection; Foco uses the console's OSC remote. Needs Congo 6.3 or newer.")
+            "The ETC app doesn't need this because it uses ETC's own connection; Foco uses the desk's OSC remote (Congo 6.3+ or Cobalt).")
         // ports: rarely changed, so tucked away
         val sp = field("Congo OSC port", show.sendPort.toString(), true)
         val lpt = field("Phone listens on", show.listenPort.toString(), true)
@@ -964,9 +964,9 @@ class FocoActivity : Activity() {
         }
         v.removeView(adv); v.addView(adv, v.indexOfChild(portRows[0]))
 
-        section("Masters on the Faders tab")
+        section("Masters on the Faders tab (Congo Kid: 40)")
         val mr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (n in listOf(4, 6, 10, 20)) mr.addView(key("$n", size = 16f).apply { on = show.masters == n; onTap = { show.masters = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
+        for (n in listOf(6, 10, 20, 40)) mr.addView(key("$n", size = 16f).apply { on = show.masters == n; onTap = { show.masters = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
         v.addView(mr, lp(top = 6))
 
         section("Channels on the Select tab")
