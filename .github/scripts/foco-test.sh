@@ -72,6 +72,8 @@ adb shell am start -S -n $P --es theme clay --es tab select --ez demo true --es 
 adb shell am start -S -n $P --es theme neon --es tab select --ez demo true --es open groupmenu >/dev/null; sleep 4; adb exec-out screencap -p > f_groupmenu_neon.png
 adb shell am start -S -n $P --es theme neon --es tab cues --ez demo true --es open lookmenu >/dev/null; sleep 4; adb exec-out screencap -p > f_lookmenu.png
 adb shell am start -S -n $P --es theme clay --es tab move --ez demo true >/dev/null; sleep 3; adb shell input tap 1000 330; sleep 2; adb exec-out screencap -p > f_orient.png
+for b in 0 1; do adb shell am start -S -n $P --es theme clay --es tab faders --ei bank $b --ez demo true >/dev/null; sleep 4; adb exec-out screencap -p > f_bank$b.png; done
+adb shell am start -S -n $P --es theme clay --es tab select --ez demo true --es open tofader >/dev/null; sleep 4; adb exec-out screencap -p > f_tofader.png
 for sec in position; do
   adb shell am start -S -n $P --es theme clay --es tab move --es section $sec --ez demo true >/dev/null; sleep 4; adb exec-out screencap -p > f_move_$sec.png
 done

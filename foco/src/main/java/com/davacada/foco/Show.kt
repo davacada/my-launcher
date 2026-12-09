@@ -34,7 +34,12 @@ class Show(private val p: SharedPreferences) {
         }
     }
     var theme = p.getString("theme", "clay") ?: "clay"
-    var masters = p.getInt("masters", 10)
+    // the Congo Kid has 40 masters: four banks of 10
+    var masters = p.getInt("masters", 40).let { if (!p.getBoolean("masters40", false) && it == 10) 40 else it }
+    /** Which bank of 10 the Faders tab shows: 0 = 1–10, 1 = 11–20, 2 = 21–30, 3 = 31–40. */
+    var masterBank = p.getInt("mBank", 0)
+    /** Masters marked "in use" by hand, by "page:master" (for when the desk doesn't report them). */
+    val usedMasters = HashSet((p.getString("usedM", "") ?: "").split(';').filter { it.isNotBlank() })
     var macroRecord = p.getInt("mRec", 901)
     var macroUpdate = p.getInt("mUpd", 902)
     var macroGroup = p.getInt("mGrp", 903)
@@ -114,7 +119,8 @@ class Show(private val p: SharedPreferences) {
         p.edit()
             .putString("recent", (listOf(host) + recentHosts).filter { it.isNotBlank() }.distinct().take(4).joinToString(","))
             .putString("host", host).putInt("sendPort", sendPort).putInt("listenPort", listenPort)
-            .putString("theme", theme).putInt("masters", masters)
+            .putString("theme", theme).putInt("masters", masters).putBoolean("masters40", true).putInt("mBank", masterBank)
+            .putString("usedM", usedMasters.joinToString(";"))
             .putInt("mRec", macroRecord).putInt("mUpd", macroUpdate).putInt("mGrp", macroGroup).putInt("mClr", macroClear).putInt("mPre", macroPreset)
             .putString("looks", looks.joinToString("\n") { k -> "${clean(k.name)}\t${k.channels.joinToString(",")}\t${k.level ?: ""}\t${k.colour?.let { "${it.first},${it.second}" } ?: ""}\t${k.position?.let { "${it.first},${it.second}" } ?: ""}" })
             .putInt("beamPage2", beamPage).putInt("focusPage", focusPage).putBoolean("flipTilt", flipTilt).putBoolean("flipPan", flipPan).putBoolean("swapAxes", swapAxes)

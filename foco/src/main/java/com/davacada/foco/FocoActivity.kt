@@ -72,6 +72,7 @@ class FocoActivity : Activity() {
         intent?.getStringExtra("theme")?.let { show.theme = it }
         intent?.getStringExtra("tab")?.let { show.tab = it }
         intent?.getStringExtra("section")?.let { show.moveSection = it }
+        intent?.getIntExtra("bank", -1)?.takeIf { it >= 0 }?.let { show.masterBank = it }
         intent?.getStringExtra("host")?.let { show.host = it }
         intent?.getIntExtra("sendPort", 0)?.takeIf { it > 0 }?.let { show.sendPort = it }
         if (intent?.getBooleanExtra("demo", false) == true) demo()
@@ -98,6 +99,7 @@ class FocoActivity : Activity() {
             "group" -> root.postDelayed({ newGroup() }, 800)
             "cue" -> root.postDelayed({ editCue(null) }, 800)
             "name" -> root.postDelayed({ renameMaster(1, 2) }, 800)
+            "tofader" -> root.postDelayed({ show.groups.firstOrNull()?.let { groupToFader(it) } }, 800)
             "groupmenu" -> root.postDelayed({ show.groups.firstOrNull()?.let { editGroup(it) } }, 800)
             "lookmenu" -> root.postDelayed({ show.looks.firstOrNull()?.let { lookMenu(it) } }, 800)
             "look" -> root.postDelayed({ hue = 0.62f; sat = 1f; colourTouched = true; saveLook(null) }, 800)
@@ -241,6 +243,16 @@ class FocoActivity : Activity() {
             addr.startsWith("/masters/page/label/") && n != null && s != null -> { masterPageLabel[n] = s; relabel = true }
             addr.startsWith("/masters/label/") && n != null && s != null -> { masterLabel[n] = s; relabel = true }
             addr.startsWith("/directselects/page/label/") && n != null && s != null -> { selectPageLabel[n] = s; relabel = true }
+            // other ways a desk may report its masters (e.g. Cobalt's own /cobalt/... paths): a number and a label or level
+            addr.lowercase().contains("master") && !addr.lowercase().contains("page") -> {
+                val idx = n ?: parts.firstNotNullOfOrNull { it.toIntOrNull() } ?: (args.firstOrNull() as? Int)
+                val label = args.firstOrNull { it is String } as? String
+                val level = args.lastOrNull { it is Float } as? Float
+                if (idx != null && idx in 1..80) {
+                    if (label != null) { masterLabel[idx] = label; relabel = true }
+                    else if (level != null && (addr.contains("fader") || addr.contains("level"))) { masterLevel[idx] = level; faderViews[idx]?.value = level; faderText[idx]?.text = "${(level * 100).toInt()}%" }
+                }
+            }
             addr.startsWith("/directselects/label/") && n != null && s != null -> {
                 consoleLabels.getOrPut(if (consolePage > 0) consolePage else show.selectPage) { HashMap() }[n] = s; relabel = true
             }
@@ -265,19 +277,46 @@ class FocoActivity : Activity() {
         pageRow.addView(key("›", size = 24f).apply { contentDescription = "Next page"; onTap = { setMasterPage(page + 1) } }, LinearLayout.LayoutParams(dp(64), dp(60)))
         v.addView(pageRow, lp())
 
+        // the four banks, placed like the desk: 21–30 and 31–40 on top, 1–10 and 11–20 below
+        val banks = (show.masters + 9) / 10
+        if (show.masterBank >= banks) show.masterBank = 0
+        if (banks > 1) {
+            val map = col()
+            val order = if (banks >= 4) listOf(listOf(2, 3), listOf(0, 1)) else listOf((0 until banks).toList())
+            for (line in order) {
+                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (b in line) {
+                    val from = b * 10 + 1; val to = minOf(show.masters, b * 10 + 10)
+                    val used = (from..to).count { inUse(page, it) }
+                    r.addView(key("$from–$to", if (used == 0) "all free" else "$used in use", size = 14f).apply {
+                        on = show.masterBank == b; onTap = { show.masterBank = b; show.save(); showTab() }
+                    }, LinearLayout.LayoutParams(0, dp(54), 1f))
+                }
+                map.addView(r)
+            }
+            v.addView(map, lp(top = 2))
+        }
         val strips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val n = show.masters
+        val first = show.masterBank * 10 + 1
+        val last = minOf(show.masters, first + 9)
+        val n = last - first + 1
         val sw = resources.displayMetrics.widthPixels / resources.displayMetrics.density - 24
         val stripW = if (n * 66 <= sw) (sw / n).toInt() else 66
-        for (x in 1..n) {
+        for (x in first..last) {
             val g = show.groupOn(page, x)
             if (g != null) { strips.addView(groupStrip(page, x, g), LinearLayout.LayoutParams(dp(stripW), -1)); continue }
             val s = col().apply { gravity = Gravity.CENTER_HORIZONTAL }
-            // the name: tap to rename it or give the fader a group
-            val name = text(masterName(page, x), 12.5f, t.ink, true).apply {
+            // the name: tap to rename it or give the fader a group. In use = tinted; free = "empty", faded.
+            val used = inUse(page, x)
+            if (!used) s.alpha = 0.6f
+            val name = text(if (used) masterName(page, x).let { if (it == "Master $x") "In use" else it } else "empty", 12.5f, if (used) t.ink else t.sub, true).apply {
                 gravity = Gravity.CENTER; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f)
-                setPadding(dp(2), dp(4), dp(2), dp(4)); contentDescription = "Master $x options"
-                background = GradientDrawable().apply { cornerRadius = dpf(10f); setColor(Look.alpha(t.track, if (t.dark) 0.8f else 0.7f)) }
+                setPadding(dp(2), dp(4), dp(2), dp(4)); contentDescription = "Master $x options" + if (used) ", in use" else ", empty"
+                background = GradientDrawable().apply {
+                    cornerRadius = dpf(10f)
+                    if (used) { setColor(Look.alpha(t.accent, if (t.dark) 0.28f else 0.22f)); setStroke(dp(1), Look.alpha(t.accent, 0.7f)) }
+                    else { setColor(Look.alpha(t.track, if (t.dark) 0.5f else 0.45f)); setStroke(dp(1), Look.alpha(t.sub, 0.3f)) }
+                }
                 setOnClickListener { faderMenu(page, x) }
             }
             s.addView(name, LinearLayout.LayoutParams(-1, dp(40)).apply { setMargins(dp(3), dp(6), dp(3), 0) })
@@ -303,6 +342,10 @@ class FocoActivity : Activity() {
         v.addView(hs, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
         return v
     }
+
+    /** Is master [x] holding something? The desk's label for it, a group Foco put there, or marked by hand. */
+    private fun inUse(page: Int, x: Int) =
+        show.groupOn(page, x) != null || "$page:$x" in show.usedMasters || masterLabel[x]?.isNotBlank() == true || show.masterNames.containsKey("$page:$x")
 
     private fun masterName(page: Int, x: Int) =
         show.masterNames["$page:$x"] ?: masterLabel[x]?.takeIf { it.isNotBlank() } ?: "Master $x"
@@ -357,6 +400,8 @@ class FocoActivity : Activity() {
         if (show.groups.isEmpty()) opts.add("Give it a group… (make groups on the Select tab first)" to { show.tab = "select"; build() })
         else opts.add((if (g == null) "Give it a group…" else "Change the group…") to { pickGroup(page, x) })
         if (g != null) opts.add("Back to console master $x" to { show.faderGroups.remove("$page:$x"); show.save(); showTab() })
+        else if ("$page:$x" in show.usedMasters) opts.add("Mark as free" to { show.usedMasters.remove("$page:$x"); show.save(); showTab() })
+        else if (!inUse(page, x)) opts.add("Mark as in use (it has something on the desk)" to { show.usedMasters.add("$page:$x"); show.save(); showTab() })
         dialog().setTitle(if (g != null) "Fader $x · ${g.name}" else "Fader $x · ${masterName(page, x)}")
             .setItems(opts.map { it.first }.toTypedArray()) { _, i -> opts[i].second() }.show()
     }
@@ -784,12 +829,20 @@ class FocoActivity : Activity() {
     /** Put the group on one of the master faders (on the Faders tab's current page). */
     private fun groupToFader(g: Group) {
         val page = show.masterPage
-        val free = (1..show.masters).firstOrNull { show.faderGroups["$page:$it"] == null } ?: 1
-        askNumber("Put ${g.name} on master # (page $page)", free) { n ->
-            if (n !in 1..show.masters) { toast("Masters on the Faders tab are 1–${show.masters}"); return@askNumber }
-            show.faderGroups["$page:$n"] = g.id; show.save()
+        fun put(n: Int) {
+            show.faderGroups["$page:$n"] = g.id; show.masterBank = (n - 1) / 10; show.save()
             toast("${g.name} is on master $n"); show.tab = "faders"; build()
         }
+        val choices = (1..show.masters).map { n ->
+            val used = inUse(page, n)
+            val what = show.groupOn(page, n)?.name ?: masterName(page, n).takeIf { it != "Master $n" } ?: "in use"
+            Choice(if (used) "Master $n  ·  $what — in use" else "Master $n  ·  free") {
+                if (!used) put(n)
+                else dialog().setTitle("Master $n is in use").setMessage("It holds \"$what\". Put ${g.name} there instead? (On the phone only — what's on the desk stays.)")
+                    .setPositiveButton("Put it there") { _, _ -> put(n) }.setNegativeButton("Cancel", null).show()
+            }
+        }.sortedBy { if (it.label.endsWith("free")) 0 else 1 }
+        menu("Put ${g.name} on a fader", "Page $page · free masters first", choices)
     }
 
     /** Put the group on stage at a level and record it as the next cue. */
@@ -1231,7 +1284,7 @@ class FocoActivity : Activity() {
 
         section("Masters on the Faders tab (Congo Kid: 40)")
         val mr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (n in listOf(6, 10, 20, 40)) mr.addView(key("$n", size = 16f).apply { on = show.masters == n; onTap = { show.masters = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
+        for (n in listOf(10, 20, 30, 40)) mr.addView(key("$n", size = 16f).apply { on = show.masters == n; onTap = { show.masters = n; show.save(); root.removeView(sheet); openSettings() } }, LinearLayout.LayoutParams(0, dp(58), 1f))
         v.addView(mr, lp(top = 6))
 
         section("Console software")
@@ -1371,6 +1424,7 @@ class FocoActivity : Activity() {
         listOf(1 to "Preset · house to half", 2 to "Opening wash", 3 to "Verse – warm amber", 4 to "Chorus – blue & movers", 5 to "Solo spot", 6 to "Blackout").forEach { show.cues.add(Cue(it.first, it.second)) }
         listOf("Front", "Back", "Movers", "LED bar", "Cyc", "Spot", "Haze", "House", "Side L", "Side R").forEachIndexed { i, s -> masterLabel[i + 1] = s; masterLevel[i + 1] = listOf(0.8f, 0.55f, 1f, 0.3f, 0f, 0.65f, 0.2f, 0f, 0.45f, 0.45f)[i] }
         masterPageLabel[1] = "Concert"
+        masterLabel[11] = "Green"; masterLabel[12] = "Red"; masterLabel[13] = "White"; masterLabel[14] = "Yellow"; masterLabel[31] = "Wash"; masterLabel[32] = "Back"
         show.channelNames.clear(); show.groups.clear(); show.masterNames.clear()
         listOf("Front L", "Front C", "Front R", "Back L", "Back C", "Back R", "Side L", "Side R", "LED 1", "LED 2", "LED 3", "LED 4", "Mover 1", "Mover 2", "Mover 3", "Mover 4").forEachIndexed { i, s -> show.channelNames[i + 1] = s }
         show.groups.add(Group("Front wash", mutableListOf(1, 2, 3))); show.groups.add(Group("LED bar", mutableListOf(9, 10, 11, 12)))
