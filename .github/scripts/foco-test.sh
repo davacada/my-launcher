@@ -43,6 +43,8 @@ echo "MARK cobalt73-channels" >> /tmp/osc.log
 adb shell am start -S -n $P --es theme clay --es tab stage --es host 10.0.2.2 --es press "'clear;ch:19;ch:131;ch:20;ch:19;level:0.8'" >/dev/null; sleep 5
 echo "MARK desk-keys" >> /tmp/osc.log
 adb shell am start -S -n $P --es theme clay --es tab cues --es host 10.0.2.2 --es press "'rec;upd;recgroup;recpreset'" >/dev/null; sleep 4
+echo "MARK rec-master" >> /tmp/osc.log
+adb shell am start -S -n $P --es theme clay --es tab faders --ez demo true --es host 10.0.2.2 --es press "'recmaster:0:5'" >/dev/null; sleep 7
 echo "MARK pad" >> /tmp/osc.log
 adb shell am start -S -n $P --es theme clay --es tab move --es host 10.0.2.2 --es press "'swap:1;pad:0.3:0.2'" >/dev/null; sleep 4
 echo "MARK group-fader" >> /tmp/osc.log

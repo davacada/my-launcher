@@ -831,18 +831,41 @@ class FocoActivity : Activity() {
         val page = show.masterPage
         fun put(n: Int) {
             show.faderGroups["$page:$n"] = g.id; show.masterBank = (n - 1) / 10; show.save()
-            toast("${g.name} is on master $n"); show.tab = "faders"; build()
+            if (show.direct) deskRecordMaster(g, page, n)
+            else toast("${g.name} is on master $n (phone only: turn on desk keys in Settings to record it on the console)")
+            show.tab = "faders"; build()
         }
         val choices = (1..show.masters).map { n ->
             val used = inUse(page, n)
             val what = show.groupOn(page, n)?.name ?: masterName(page, n).takeIf { it != "Master $n" } ?: "in use"
             Choice(if (used) "Master $n  ·  $what — in use" else "Master $n  ·  free") {
                 if (!used) put(n)
-                else dialog().setTitle("Master $n is in use").setMessage("It holds \"$what\". Put ${g.name} there instead? (On the phone only — what's on the desk stays.)")
+                else dialog().setTitle("Master $n is in use").setMessage("It holds \"$what\". Put ${g.name} there instead?" + if (show.direct) " The console's master $n gets recorded over too." else "")
                     .setPositiveButton("Put it there") { _, _ -> put(n) }.setNegativeButton("Cancel", null).show()
             }
         }.sortedBy { if (it.label.endsWith("free")) 0 else 1 }
         menu("Put ${g.name} on a fader", "Page $page · free masters first", choices)
+    }
+
+    /**
+     * Record [g] onto the console's own master [n], the way you'd do it at the desk:
+     * the group's lights at full → [RECORD] → master key n (the "Record to master" window opens) → [RECORD] again to confirm.
+     * Then the lights are taken back down so only the fader brings them up.
+     */
+    private fun deskRecordMaster(g: Group, page: Int, n: Int) {
+        toast("Recording ${g.name} on master $n…")
+        congo.masterPage(page)
+        selectQuiet(g.channels)
+        intensity = 1f; congo.intensity(1f, now = true); noteLevel(1f)
+        val steps = listOf<Pair<Long, () -> Unit>>(
+            400L to { congo.press("Record") },
+            400L to { congo.masterKey(n, true); congo.masterKey(n, false) },
+            900L to { congo.press("Record") },                       // the window's yellow [Record] button
+            700L to { intensity = 0f; congo.intensity(0f, now = true); noteLevel(0f); congo.masterLevel(n, 0f) },
+            300L to { toast("${g.name} recorded on master $n. If the desk still shows the window, press Record there.") }
+        )
+        var at = 0L
+        for ((wait, run) in steps) { at += wait; root.postDelayed({ run() }, at) }
     }
 
     /** Put the group on stage at a level and record it as the next cue. */
@@ -1470,6 +1493,7 @@ class FocoActivity : Activity() {
                 "upd" -> deskUpdate()
                 "recgroup" -> deskRecordGroup()
                 "recpreset" -> deskRecordPreset()
+                "recmaster" -> show.groups.getOrNull(a[1].toInt())?.let { deskRecordMaster(it, show.masterPage, a[2].toInt()) }
                 "look" -> show.looks.getOrNull(a[1].toInt())?.let { applyLook(it) }
                 "preset" -> show.looks.getOrNull(a[1].toInt())?.let { recordPreset(it) }
                 "gfader" -> show.groups.getOrNull(a[1].toInt())?.let { groupLevel(it, a[2].toFloat()) }
