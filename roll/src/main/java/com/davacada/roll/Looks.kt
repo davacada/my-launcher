@@ -120,6 +120,7 @@ object Looks {
             for (i in 0..2) c[i] *= expo
             light(c, g)
             if (g.mixed) colorMix(c, g.mix)
+            if (g.skinned) skinTone(c, g)
             if (g.contrast != 0f) curve(c, 1f + g.contrast * 0.6f, 0.5f)
             if (g.vibrance != 0f) { val mx = maxOf(c[0], c[1], c[2]); val mn = minOf(c[0], c[1], c[2]); val s0 = if (mx > 0f) (mx - mn) / mx else 0f; sat(c, 1f + g.vibrance * (1f - s0) * 0.9f) }
             if (g.saturation != 0f) sat(c, 1f + g.saturation)
@@ -171,6 +172,50 @@ object Looks {
         for (i in 0..2) c[i] += d
         if (g.whites != 0f) { val wp = 1f - g.whites * 0.2f; for (i in 0..2) c[i] = c[i] / wp }
         if (g.blacks != 0f) { val bp = -g.blacks * 0.08f; for (i in 0..2) c[i] = (c[i] - bp) / (1f - bp) }
+    }
+
+    /** Skin presets: name, swatch, then hue, saturation, luminance, unify. */
+    class SkinLook(val name: String, val swatch: Int, val hue: Float, val sat: Float, val lum: Float, val unify: Float)
+    val SKIN_LOOKS = listOf(
+        SkinLook("Natural", 0xFFC99A7C.toInt(), 0f, 0f, 0f, 0f),
+        SkinLook("Even", 0xFFC9A07E.toInt(), 0.05f, -0.06f, 0.04f, 0.55f),
+        SkinLook("Warm glow", 0xFFE0A47A.toInt(), 0.18f, 0.14f, 0.12f, 0.2f),
+        SkinLook("Golden", 0xFFD9A55E.toInt(), 0.42f, 0.22f, 0.06f, 0.3f),
+        SkinLook("Bronze", 0xFFAD7449.toInt(), 0.22f, 0.3f, -0.22f, 0.25f),
+        SkinLook("Porcelain", 0xFFEBCDBB.toInt(), -0.08f, -0.32f, 0.3f, 0.35f),
+        SkinLook("Rosy", 0xFFDE9A8E.toInt(), -0.38f, 0.12f, 0.06f, 0.1f),
+        SkinLook("Less red", 0xFFC8A486.toInt(), 0.3f, -0.18f, 0.05f, 0.45f),
+        SkinLook("Deep rich", 0xFF8A5A3C.toInt(), 0.12f, 0.2f, -0.1f, 0.3f),
+    )
+    /** The hue (degrees) most skin sits on, whatever its depth: the "skin line" on a vectorscope. */
+    const val SKIN_HUE = 24f
+
+    /**
+     * Skin tones: only colours near the skin line (warm, moderately saturated, not too dark or blown out) change,
+     * fading smoothly away so the rest of the picture stays as it is.
+     */
+    private fun skinTone(c: FloatArray, g: Grade) {
+        val r = c[0].coerceIn(0f, 1f); val gg = c[1].coerceIn(0f, 1f); val b = c[2].coerceIn(0f, 1f)
+        val mx = maxOf(r, gg, b); val mn = minOf(r, gg, b); val d = mx - mn
+        if (d < 0.01f) return
+        var h = when (mx) { r -> 60f * (((gg - b) / d) % 6f); gg -> 60f * ((b - r) / d + 2f); else -> 60f * ((r - gg) / d + 4f) }
+        if (h < 0) h += 360f
+        var l = (mx + mn) / 2f
+        var s = d / (1f - kotlin.math.abs(2f * l - 1f)).coerceAtLeast(0.0001f)
+        var dist = h - SKIN_HUE; if (dist > 180f) dist -= 360f; if (dist < -180f) dist += 360f
+        val wHue = 1f - smooth(14f, 34f, kotlin.math.abs(dist))
+        val wSat = smooth(0.06f, 0.18f, s) * (1f - smooth(0.7f, 0.95f, s))
+        val wLum = smooth(0.08f, 0.22f, l) * (1f - smooth(0.86f, 0.98f, l))
+        val w = wHue * wSat * wLum
+        if (w < 0.002f) return
+        h -= dist * g.skinUnify * 0.75f * w                    // unify: onto the skin line
+        h += g.skinHue * 14f * w                                // + golden, − pink
+        s = (s * (1f + g.skinSat * 0.6f * w) - g.skinUnify * 0.08f * w * (s - 0.35f)).coerceIn(0f, 1f)
+        l = (l + g.skinLum * 0.12f * w).coerceIn(0f, 1f)
+        h = (h + 360f) % 360f
+        val cc = (1f - kotlin.math.abs(2f * l - 1f)) * s; val x = cc * (1f - kotlin.math.abs((h / 60f) % 2f - 1f)); val m = l - cc / 2f
+        val (r1, g1, b1) = when ((h / 60f).toInt()) { 0 -> Triple(cc, x, 0f); 1 -> Triple(x, cc, 0f); 2 -> Triple(0f, cc, x); 3 -> Triple(0f, x, cc); 4 -> Triple(x, 0f, cc); else -> Triple(cc, 0f, x) }
+        c[0] = r1 + m; c[1] = g1 + m; c[2] = b1 + m
     }
 
     /** Centre hue (degrees) of each colour in the mix. */

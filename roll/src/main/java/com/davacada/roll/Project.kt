@@ -86,13 +86,16 @@ class Grade(
     var shHue = 0.55f; var shSat = 0f; var hiHue = 0.09f; var hiSat = 0f; var balance = 0f
     // light effects drawn on the picture itself: bloom, halation, colour fringing, sharpen
     var bloom = 0f; var halation = 0f; var aberration = 0f; var sharpen = 0f
+    /** Skin tones: hue (pinker ← → more golden), saturation, luminance, and unify (pulls patchy skin onto one even tone); 0 = untouched. */
+    var skinHue = 0f; var skinSat = 0f; var skinLum = 0f; var skinUnify = 0f
+    val skinned get() = skinHue != 0f || skinSat != 0f || skinLum != 0f || skinUnify != 0f
     fun fx() = floatArrayOf(bloom, halation, aberration, sharpen)
     /** A grade applied after this one (an adjustment layer over the project's grade). */
     var next: Grade? = null
     val mixed get() = mix.any { it != 0f }
     /** True when nothing changes the colours. */
     val neutral: Boolean get() = look == "none" && exposure == 0f && contrast == 0f && saturation == 0f && warmth == 0f && tint == 0f &&
-        highlights == 0f && shadows == 0f && whites == 0f && blacks == 0f && vibrance == 0f && !mixed && fade == 0f && hue == 0f && shSat == 0f && hiSat == 0f && (next?.neutral ?: true)
+        highlights == 0f && shadows == 0f && whites == 0f && blacks == 0f && vibrance == 0f && !mixed && !skinned && fade == 0f && hue == 0f && shSat == 0f && hiSat == 0f && (next?.neutral ?: true)
 
     fun json(): JSONObject = JSONObject().put("look", look).put("str", strength.toDouble()).put("gr", grain.toDouble()).put("vi", vignette.toDouble())
         .put("ex", exposure.toDouble()).put("co", contrast.toDouble()).put("sa", saturation.toDouble()).put("wa", warmth.toDouble())
@@ -100,6 +103,7 @@ class Grade(
         .put("ov", overlay).put("ova", overlayAmount.toDouble()).put("mix", JSONArray().apply { mix.forEach { put(it.toDouble()) } })
         .put("fd", fade.toDouble()).put("hu", hue.toDouble()).put("shh", shHue.toDouble()).put("shs", shSat.toDouble()).put("hih", hiHue.toDouble()).put("his", hiSat.toDouble()).put("bal", balance.toDouble())
         .put("bloom", bloom.toDouble()).put("hal", halation.toDouble()).put("ab", aberration.toDouble()).put("shp", sharpen.toDouble())
+        .put("skh", skinHue.toDouble()).put("sks", skinSat.toDouble()).put("skl", skinLum.toDouble()).put("sku", skinUnify.toDouble())
         .apply { next?.let { put("next", it.json()) } }
     fun copyFrom(g: Grade) {
         look = g.look; strength = g.strength; grain = g.grain; vignette = g.vignette; exposure = g.exposure; contrast = g.contrast; saturation = g.saturation; warmth = g.warmth
@@ -107,6 +111,7 @@ class Grade(
         overlay = g.overlay; overlayAmount = g.overlayAmount; g.mix.copyInto(mix)
         fade = g.fade; hue = g.hue; shHue = g.shHue; shSat = g.shSat; hiHue = g.hiHue; hiSat = g.hiSat; balance = g.balance
         bloom = g.bloom; halation = g.halation; aberration = g.aberration; sharpen = g.sharpen
+        skinHue = g.skinHue; skinSat = g.skinSat; skinLum = g.skinLum; skinUnify = g.skinUnify
         next = g.next?.let { n -> Grade().apply { copyFrom(n) } }
     }
     companion object {
@@ -127,6 +132,7 @@ class Grade(
             fade = o.optDouble("fd", 0.0).toFloat(); hue = o.optDouble("hu", 0.0).toFloat(); shHue = o.optDouble("shh", 0.55).toFloat(); shSat = o.optDouble("shs", 0.0).toFloat()
             hiHue = o.optDouble("hih", 0.09).toFloat(); hiSat = o.optDouble("his", 0.0).toFloat(); balance = o.optDouble("bal", 0.0).toFloat()
             bloom = o.optDouble("bloom", 0.0).toFloat(); halation = o.optDouble("hal", 0.0).toFloat(); aberration = o.optDouble("ab", 0.0).toFloat(); sharpen = o.optDouble("shp", 0.0).toFloat()
+            skinHue = o.optDouble("skh", 0.0).toFloat(); skinSat = o.optDouble("sks", 0.0).toFloat(); skinLum = o.optDouble("skl", 0.0).toFloat(); skinUnify = o.optDouble("sku", 0.0).toFloat()
         }
     }
 }

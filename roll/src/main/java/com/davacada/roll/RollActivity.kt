@@ -218,6 +218,8 @@ class RollActivity : Activity() {
                             "film" to { panelOpen = false; editBottom(); seekTimeline(5000); filmPanel(Looks.CINEMA) },
                             "adjust-split" to { closePanel(false); adjTab = "split"; adjustPanel() },
                             "adjust-effects" to { closePanel(false); adjTab = "effects"; adjustPanel() },
+                            "adjust-skin" to { closePanel(false); adjTab = "mix"; mixColor = 8; p.grade.skinHue = 0.42f; p.grade.skinSat = 0.22f; p.grade.skinLum = 0.06f; p.grade.skinUnify = 0.3f; applyGrade(); adjustPanel() },
+                            "home" to { closePanel(true); store.save(p); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Anja promo")).apply { aspect = "16:9"; grade.look = "bleach" }); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Piel Tropico")).apply { grade.look = "none" }); releasePlayer(); project = null; home() },
                             "aspect" to { closePanel(false); aspectMenu() },
                         ) + (if (intent?.getStringExtra("selftest") == "tour-land") listOf<Pair<String, () -> Unit>>(
                             "panel-left" to { closeSheet(); prefs().edit().putBoolean("panelLeft", true).apply(); relayout() },
@@ -304,54 +306,160 @@ class RollActivity : Activity() {
     private fun home() {
         if (project != null) endAdjustEdit()
         screen.removeAllViews()
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(40)) }
-        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(14), dp(10), dp(6)) }
-        head.addView(ImageView(this).apply { setImageResource(R.drawable.ic_reel); setColorFilter(C.TEXT) }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(10) })
-        head.addView(text("ROLL", 26f, C.TEXT, true).apply { letterSpacing = 0.12f }, LinearLayout.LayoutParams(0, -2, 1f))
-        col.addView(head)
-        // new project
-        col.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(18))
-            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22F2A541), pill(0, dpf(22f), dp(1), 0x59F2A541), pill(Color.WHITE, dpf(22f)))
-            addView(ImageView(context).apply { setImageResource(R.drawable.i_add); setColorFilter(C.AMBER) }, LinearLayout.LayoutParams(dp(32), dp(32)))
-            addView(context.text("New project", 21f, C.TEXT, true).apply { setPadding(0, dp(26), 0, dp(2)) })
-            addView(context.text("Pick clips · trim · cut · film looks · export", 12.5f, C.SUB))
-            setOnClickListener { newProject() }
-        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(18), dp(8), dp(18), dp(22)) })
         val all = store.all()
-        if (all.isNotEmpty()) {
-            col.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; setPadding(dp(22), 0, dp(22), dp(12))
-                addView(context.text("PROJECTS", 12f, C.SUB, true).apply { letterSpacing = 0.14f }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(context.text("${all.size}", 11f, C.FAINT, mono = true))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(48)) }
+        val brand = TextDraw.face(this, "michroma")
+
+        // top bar: the reel and the wordmark, the LUT library on the right
+        col.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), dp(18), dp(14), dp(4))
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_reel); setColorFilter(C.AMBER) }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(12) })
+            addView(context.text("ROLL", 17f, C.TEXT).apply { typeface = brand; letterSpacing = 0.32f }, LinearLayout.LayoutParams(0, -2, 1f))
+            val luts = store.lutDir.listFiles()?.size ?: 0
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(8), dp(14), dp(8))
+                background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), pill(0, dpf(18f), dp(1), 0x26FFFFFF), pill(Color.WHITE, dpf(18f)))
+                addView(ImageView(context).apply { setImageResource(R.drawable.i_lut); setColorFilter(C.SUB) }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) })
+                addView(context.text(if (luts > 0) "LUTs · $luts" else "Add LUT", 12.5f, C.SUB, true))
+                setOnClickListener { pickLut() }
             })
-            val cols = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(18), 0, dp(18), 0) }
-            val a = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; val b = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            all.forEachIndexed { i, p -> (if (i % 2 == 0) a else b).addView(projectCard(p, i)) }
-            cols.addView(a, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(5) }); cols.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(5) })
-            col.addView(cols)
+        })
+
+        // greeting
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val hello = when (hour) { in 5..11 -> "Good morning"; in 12..17 -> "Good afternoon"; else -> "Good evening" }
+        col.addView(text(hello, 13f, C.SUB).apply { setPadding(dp(22), dp(26), dp(22), dp(2)) })
+        col.addView(text(if (all.isEmpty()) "Let's make your first cut." else "What are we cutting today?", 26f, C.TEXT, true).apply {
+            setPadding(dp(22), 0, dp(22), dp(18)); setLineSpacing(0f, 1.05f); letterSpacing = -0.01f })
+
+        // primary action
+        col.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), dp(16), dp(18), dp(16))
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33000000), pill(C.AMBER, dpf(18f)), null)
+            addView(FrameLayout(context).apply {
+                background = pill(0x26000000, dpf(14f))
+                addView(ImageView(context).apply { setImageResource(R.drawable.i_add); setColorFilter(0xFF141008.toInt()) }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(14) })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(context.text("New project", 17f, 0xFF141008.toInt(), true))
+                addView(context.text("Videos and photos from your gallery", 12.5f, 0xB3141008.toInt()).apply { setPadding(0, dp(1), 0, 0) })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ImageView(context).apply { setImageResource(R.drawable.i_right); setColorFilter(0xFF141008.toInt()) }, LinearLayout.LayoutParams(dp(20), dp(20)))
+            setOnClickListener { newProject() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(18), 0, dp(18), dp(28)) })
+
+        if (all.isEmpty()) {
+            // what Roll does, in three lines
+            col.addView(sectionLabel("WHAT'S INSIDE", null))
+            listOf(Triple(R.drawable.i_film, "Film looks & your own LUTs", "Camera stocks, colour mix, skin tones, grain"),
+                Triple(R.drawable.i_text, "Titles, captions & sound", "Cinematic fonts, auto captions, music, voiceover"),
+                Triple(R.drawable.i_export, "Export your way", "24 · 25 · 30 fps, GIF and Telegram stickers")).forEach { (ic, t, sub) ->
+                col.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), dp(10), dp(22), dp(10))
+                    addView(FrameLayout(context).apply {
+                        background = pill(0xFF141414.toInt(), dpf(12f), dp(1), 0x14FFFFFF)
+                        addView(ImageView(context).apply { setImageResource(ic); setColorFilter(C.AMBER) }, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+                    }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(16) })
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(context.text(t, 15f, C.TEXT, true)); addView(context.text(sub, 12.5f, C.SUB).apply { setPadding(0, dp(2), 0, 0) })
+                    })
+                })
+            }
+        } else {
+            // continue: the last edit, large
+            val last = all.first()
+            col.addView(sectionLabel("CONTINUE", null))
+            col.addView(FrameLayout(this).apply {
+                clipToOutline = true; background = pill(0xFF141414.toInt(), dpf(18f))
+                val img = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+                addView(img, FrameLayout.LayoutParams(-1, -1))
+                addView(View(context).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0x14000000, 0xE6000000.toInt())) }, FrameLayout.LayoutParams(-1, -1))
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; setPadding(dp(18), 0, dp(14), dp(16))
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(context.text(meta(last).uppercase(), 10.5f, 0xCCEFE8DF.toInt(), mono = true).apply { letterSpacing = 0.06f })
+                        addView(context.text(last.name, 21f, C.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(3), 0, 0) })
+                        addView(context.text("Edited " + ago(last.updated), 12f, 0xB3EFE8DF.toInt()).apply { setPadding(0, dp(2), 0, 0) })
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(8), dp(14), dp(8)); background = pill(0xF2EFE8DF.toInt(), dpf(20f))
+                        addView(ImageView(context).apply { setImageResource(R.drawable.i_play); setColorFilter(0xFF111111.toInt()) }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) })
+                        addView(context.text("Resume", 13f, 0xFF111111.toInt(), true))
+                    })
+                }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+                foreground = ripple(pill(Color.WHITE, dpf(18f)))
+                setOnClickListener { open(last) }; setOnLongClickListener { projectMenu(last); true }
+                thumb(last, img, 720)
+            }, LinearLayout.LayoutParams(-1, dp(214)).apply { setMargins(dp(18), 0, dp(18), dp(30)) })
+
+            // the library: an even grid
+            if (all.size > 1) {
+                col.addView(sectionLabel("ALL PROJECTS", "${all.size}"))
+                val rest = all.drop(1)
+                rest.chunked(2).forEach { pair ->
+                    col.addView(LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL; setPadding(dp(18), 0, dp(18), 0)
+                        pair.forEachIndexed { k, p -> addView(projectCard(p, 0), LinearLayout.LayoutParams(0, -2, 1f).apply { if (k == 0) marginEnd = dp(6) else marginStart = dp(6) }) }
+                        if (pair.size == 1) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(6) })
+                    })
+                }
+            }
         }
         screen.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(col) }, FrameLayout.LayoutParams(-1, -1))
     }
 
+    /** A small section heading with a thin rule and an optional count. */
+    private fun sectionLabel(title: String, count: String?): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), 0, dp(22), dp(12))
+        addView(context.text(title, 11f, C.SUB, true).apply { letterSpacing = 0.18f })
+        addView(View(context).apply { setBackgroundColor(0x1AFFFFFF) }, LinearLayout.LayoutParams(0, dp(1), 1f).apply { marginStart = dp(12); marginEnd = if (count != null) dp(10) else 0 })
+        if (count != null) addView(context.text(count, 11f, C.FAINT, mono = true))
+    }
+
+    /** "2:14 · 4 clips · Vision 500T" */
+    private fun meta(p: Project) = listOf(fmt(p.lengthMs), "${p.clips.size} clip${if (p.clips.size == 1) "" else "s"}", lookName(p)).joinToString("  ·  ")
+    private fun lookName(p: Project) = Looks.byId(p.grade.look)?.name ?: if (p.grade.look.startsWith("lut:")) p.grade.look.removePrefix("lut:").substringBeforeLast('.') else "No look"
+
+    private fun ago(t: Long): String {
+        val m = (System.currentTimeMillis() - t) / 60000
+        return when {
+            m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 60 * 24 -> "${m / 60} h ago"; m < 60 * 48 -> "yesterday"
+            m < 60 * 24 * 7 -> "${m / 1440} days ago"
+            else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(t))
+        }
+    }
+
+    /** The first frame of the edit, with its grade, into [img]. */
+    private fun thumb(p: Project, img: ImageView, h: Int) {
+        p.clips.firstOrNull()?.let { c -> work { val bm = frameAt(c, c.startMs + 800, h); main.post { if (bm != null) img.setImageBitmap(gradePreview(bm, p.grade)) } } }
+    }
+
     private fun projectCard(p: Project, i: Int): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(16))
-        val img = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF161616.toInt()); clipToOutline = true; background = pill(0xFF161616.toInt(), dpf(14f)) }
-        val box = FrameLayout(context)
+        orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(18))
+        val box = FrameLayout(context).apply { clipToOutline = true; background = pill(0xFF141414.toInt(), dpf(14f)) }
+        val img = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         box.addView(img, FrameLayout.LayoutParams(-1, -1))
-        box.addView(context.text(fmt(p.lengthMs), 11f, C.TEXT, mono = true).apply { setPadding(dp(6), dp(2), dp(6), dp(2)); background = pill(0x8C000000.toInt(), dpf(6f)) },
+        box.addView(context.text(fmt(p.lengthMs), 10.5f, C.TEXT, mono = true).apply { setPadding(dp(6), dp(2), dp(6), dp(2)); background = pill(0x99000000.toInt(), dpf(6f)) },
             FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(8), dp(8)) })
-        addView(box, LinearLayout.LayoutParams(-1, dp(if (i % 3 == 0) 230 else 140)))
-        addView(context.text(p.name, 14.5f, C.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(2), dp(8), 0, 0) })
-        addView(context.text(Looks.byId(p.grade.look)?.name ?: if (p.grade.look.startsWith("lut:")) p.grade.look.removePrefix("lut:") else "No look", 11.5f, C.SUB).apply { setPadding(dp(2), dp(1), 0, 0) })
+        if (p.aspect != "original") box.addView(context.text(p.aspect, 10f, 0xCCEFE8DF.toInt(), mono = true).apply { setPadding(dp(6), dp(2), dp(6), dp(2)); background = pill(0x66000000, dpf(6f)) },
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(dp(8), dp(8), 0, 0) })
+        addView(box, LinearLayout.LayoutParams(-1, dp(124)))
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(9), 0, 0)
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(context.text(p.name, 14f, C.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                addView(context.text(lookName(p) + "  ·  " + ago(p.updated), 11.5f, C.SUB).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(1), 0, 0) })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ImageView(context).apply { setImageResource(R.drawable.i_more); setColorFilter(C.FAINT); setPadding(dp(4), dp(4), dp(4), dp(4)); background = ripple(); setOnClickListener { projectMenu(p) } },
+                LinearLayout.LayoutParams(dp(28), dp(28)))
+        })
         background = ripple(); setOnClickListener { open(p) }
         setOnLongClickListener { projectMenu(p); true }
-        p.clips.firstOrNull()?.let { c ->
-            work {
-                val bm = frameAt(c, c.startMs + 800, 400)
-                main.post { if (bm != null) img.setImageBitmap(gradePreview(bm, p.grade)) }
-            }
-        }
+        thumb(p, img, 400)
     }
 
     // ================================================================ sheets (every menu slides up from the bottom)
@@ -2282,7 +2390,7 @@ class RollActivity : Activity() {
             when (adjTab) {
                 "light" -> { g.exposure = 0f; g.contrast = 0f; g.highlights = 0f; g.shadows = 0f; g.whites = 0f; g.blacks = 0f; g.fade = 0f }
                 "color" -> { g.warmth = 0f; g.tint = 0f; g.vibrance = 0f; g.saturation = 0f; g.hue = 0f }
-                "mix" -> java.util.Arrays.fill(g.mix, 0f)
+                "mix" -> { java.util.Arrays.fill(g.mix, 0f); g.skinHue = 0f; g.skinSat = 0f; g.skinLum = 0f; g.skinUnify = 0f }
                 "split" -> { g.shSat = 0f; g.hiSat = 0f; g.balance = 0f }
                 else -> { g.grain = -1f; g.vignette = -1f; g.bloom = 0f; g.halation = 0f; g.aberration = 0f; g.sharpen = 0f }
             }
@@ -2324,13 +2432,47 @@ class RollActivity : Activity() {
                         setOnClickListener { mixColor = i; val keep = gradeBefore; panelOpen = false; adjustPanel(); gradeBefore = keep }
                     }, LinearLayout.LayoutParams(0, dp(42), 1f))
                 }
+                // the 9th dot: skin tones
+                run {
+                    val on = mixColor == 8; val skin = 0xFFD4A07E.toInt()
+                    dots.addView(FrameLayout(this).apply {
+                        setPadding(dp(5), dp(5), dp(5), dp(5)); background = ripple(); contentDescription = "Skin tones"
+                        addView(View(context).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(0xFFF1CDB5.toInt(), skin, 0xFF7A4B30.toInt())).apply { shape = android.graphics.drawable.GradientDrawable.OVAL; if (on) setStroke(dp(3), Color.WHITE) } },
+                            FrameLayout.LayoutParams(dp(if (on) 30 else 24), dp(if (on) 30 else 24), Gravity.CENTER))
+                        if (g.skinned && !on) addView(View(context).apply { background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Color.WHITE) } },
+                            FrameLayout.LayoutParams(dp(5), dp(5), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+                        setOnClickListener { mixColor = 8; val keep = gradeBefore; panelOpen = false; adjustPanel(); gradeBefore = keep }
+                    }, LinearLayout.LayoutParams(0, dp(42), 1f))
+                }
                 s.addView(dots)
+                if (mixColor == 8) {
+                    s.addView(text("SKIN TONES", 11f, 0xFFE0AE8A.toInt(), true).apply { letterSpacing = 0.14f; setPadding(dp(4), dp(2), 0, dp(6)) })
+                    // quick looks for skin, then fine sliders
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, dp(8), dp(6)) }
+                    for (k in Looks.SKIN_LOOKS) {
+                        val on = g.skinHue == k.hue && g.skinSat == k.sat && g.skinLum == k.lum && g.skinUnify == k.unify
+                        row.addView(LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(6), dp(4), dp(6), dp(4)); background = ripple()
+                            addView(View(context).apply { background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(k.swatch); if (on) setStroke(dp(2), C.AMBER) else setStroke(dp(1), 0x33FFFFFF) } },
+                                LinearLayout.LayoutParams(dp(34), dp(34)))
+                            addView(context.text(k.name, 11f, if (on) C.AMBER else C.SUB, on).apply { setPadding(0, dp(4), 0, 0) })
+                            setOnClickListener { g.skinHue = k.hue; g.skinSat = k.sat; g.skinLum = k.lum; g.skinUnify = k.unify; applyGrade(); val keep = gradeBefore; panelOpen = false; adjustPanel(); gradeBefore = keep }
+                        })
+                    }
+                    s.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+                    add("Hue", g.skinHue, -1f, 1f, intArrayOf(0xFFE08C98.toInt(), 0xFFD4A07E.toInt(), 0xFFE0B054.toInt()), pm) { g.skinHue = it }
+                    add("Saturation", g.skinSat, -1f, 1f, intArrayOf(0xFFB9A89C.toInt(), 0xFFE0905A.toInt()), pm) { g.skinSat = it }
+                    add("Luminance", g.skinLum, -1f, 1f, intArrayOf(0xFF4A2E20.toInt(), 0xFFD4A07E.toInt(), 0xFFF6E2D4.toInt()), pm) { g.skinLum = it }
+                    add("Unify", g.skinUnify, 0f, 1f, null, { "${(it * 100).toInt()}" }) { g.skinUnify = it }
+                } else {
                 val i = mixColor; val col = Looks.MIX_COLORS[i]
                 val prev = Looks.MIX_COLORS[(i + 7) % 8]; val next = Looks.MIX_COLORS[(i + 1) % 8]
                 s.addView(text(Looks.MIX_NAMES[i].uppercase(), 11f, col, true).apply { letterSpacing = 0.14f; setPadding(dp(4), dp(2), 0, 0) })
                 add("Hue", g.mix[i * 3], -1f, 1f, intArrayOf(prev, col, next), pm) { g.mix[i * 3] = it }
                 add("Saturation", g.mix[i * 3 + 1], -1f, 1f, intArrayOf(0xFF8A8A8A.toInt(), col), pm) { g.mix[i * 3 + 1] = it }
                 add("Luminance", g.mix[i * 3 + 2], -1f, 1f, intArrayOf(0xFF151515.toInt(), col, 0xFFF4F4F4.toInt()), pm) { g.mix[i * 3 + 2] = it }
+                }
             }
             "split" -> {
                 val rainbow = IntArray(7) { i -> val c = Looks.hueColor(i / 6f); Color.rgb((c[0] * 255).toInt(), (c[1] * 255).toInt(), (c[2] * 255).toInt()) }
