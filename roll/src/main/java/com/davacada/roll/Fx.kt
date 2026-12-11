@@ -311,11 +311,11 @@ class EqView(ctx: android.content.Context, private val eq: FloatArray, private v
     private val d = resources.displayMetrics.density
     private val grid = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x1FFFFFFF; strokeWidth = d }
     private val zero = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x40FFFFFF; strokeWidth = d }
-    private val curve = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = C.AMBER; strokeWidth = 2.2f * d; style = android.graphics.Paint.Style.STROKE }
+    private val curve = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = com.davacada.roll.C.AMBER; strokeWidth = 2.2f * d; style = android.graphics.Paint.Style.STROKE }
     private val area = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x26F2A541 }
-    private val knob = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = C.TEXT }
-    private val lab = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = C.SUB; textSize = 10.5f * d; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.MONOSPACE }
-    private val num = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = C.AMBER; textSize = 10.5f * d; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.MONOSPACE }
+    private val knob = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = com.davacada.roll.C.TEXT }
+    private val lab = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = com.davacada.roll.C.SUB; textSize = 10.5f * d; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.MONOSPACE }
+    private val num = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = com.davacada.roll.C.AMBER; textSize = 10.5f * d; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.MONOSPACE }
     private var drag = -1
     private val top get() = 18f * d
     private val bot get() = height - 22f * d
