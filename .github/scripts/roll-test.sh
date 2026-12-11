@@ -5,6 +5,7 @@ adb push a.mp4 b.mp4 c.jpg /data/local/tmp/
 adb shell run-as com.davacada.roll mkdir -p files/selftest
 for f in a.mp4 b.mp4 c.jpg; do adb shell run-as com.davacada.roll cp /data/local/tmp/$f files/selftest/$f; done
 adb logcat -c
+ffmpeg -hide_banner -i a.mp4 -af volumedetect -f null - 2>&1 | grep -i "mean_volume\|max_volume" | sed "s/^/source a.mp4: /"
 adb shell am start -n com.davacada.roll/.RollActivity --es selftest 1
 set +x
 n=0

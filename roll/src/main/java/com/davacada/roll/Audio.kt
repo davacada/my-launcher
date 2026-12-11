@@ -24,15 +24,16 @@ class AudioItem(
     var volume = 1f
     var fadeIn = 0L; var fadeOut = 0L
     var track = 0                     // 0 = A2, 1 = A3, …
+    val fx = SoundFx()
     val endMs get() = startMs + lengthMs
 
     fun json(): JSONObject = JSONObject().put("id", id).put("u", uri).put("n", name).put("k", kind).put("s", startMs).put("in", inMs)
-        .put("len", lengthMs).put("src", sourceMs).put("v", volume.toDouble()).put("fi", fadeIn).put("fo", fadeOut).put("tr", track)
+        .put("len", lengthMs).put("src", sourceMs).put("v", volume.toDouble()).put("fi", fadeIn).put("fo", fadeOut).put("tr", track).apply { if (fx.on) put("fx", fx.json()) }
 
     companion object {
         fun from(o: JSONObject) = AudioItem(o.getString("u"), o.optString("n"), o.optString("k", "music"), o.optLong("s"), o.optLong("in"),
             o.optLong("len"), o.optLong("src"), o.optString("id", UUID.randomUUID().toString())).apply {
-            volume = o.optDouble("v", 1.0).toFloat(); fadeIn = o.optLong("fi"); fadeOut = o.optLong("fo"); track = o.optInt("tr", 0)
+            volume = o.optDouble("v", 1.0).toFloat(); fadeIn = o.optLong("fi"); fadeOut = o.optLong("fo"); track = o.optInt("tr", 0); fx.copyFrom(SoundFx.from(o.optJSONObject("fx")))
         }
     }
 }
@@ -93,8 +94,14 @@ object Audio {
                     var t = info.presentationTimeUs
                     val step = 1_000_000.0 / inRate
                     for (k in 0 until frames) {
-                        val l = sample(); val r = if (ch > 1) sample() else l
-                        for (x in 2 until ch) sample()
+                        var l = sample(); var r = if (ch > 1) sample() else l
+                        if (ch > 2) {
+                            // surround (5.1 / 4-mic phones): fold the centre (the voice) and the rest in, don't drop them
+                            val c = sample(); var rest = 0f
+                            for (x in 3 until ch) { val v = sample(); if (!(ch >= 6 && x == 3)) rest += v }   // skip the LFE
+                            val share = if (ch > 3) rest / (ch - 3) else 0f
+                            l = (l + 0.707f * c + 0.5f * share); r = (r + 0.707f * c + 0.5f * share)
+                        }
                         val ts = t + (k * step).toLong()
                         if (ts >= fromMs * 1000 && ts < endUs) { if (outCh == 1) raw.add((l + r) / 2) else { raw.add(l); raw.add(r) } }
                     }
@@ -154,7 +161,10 @@ object Audio {
             if (!p.trackSound(it.track)) continue
             val len = min(it.lengthMs, p.lengthMs - it.startMs)
             if (len <= 0) continue
-            val pcm = decode(ctx, it.uri, it.inMs, len)
+            val raw = decode(ctx, it.uri, it.inMs, len)
+            // the item's own effects (EQ, compressor, reverb …) before it goes into the mix
+            val fl = if (it.fx.on) FxChain.applyAll(FloatArray(raw.size) { k -> raw[k] / 32768f }, it.fx, RATE) else null
+            val pcm = fl?.let { f -> ShortArray(f.size) { k -> (f[k] * 32767f).toInt().coerceIn(-32768, 32767).toShort() } } ?: raw
             android.util.Log.i("ROLLTEST", "mix ${it.name}: ${pcm.size / 2} frames, peak ${pcm.maxOfOrNull { s -> kotlin.math.abs(s.toInt()) } ?: 0}")
             val at = (it.startMs * RATE / 1000).toInt()
             val frames = pcm.size / 2

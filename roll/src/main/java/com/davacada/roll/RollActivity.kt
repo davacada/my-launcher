@@ -214,6 +214,9 @@ class RollActivity : Activity() {
                             "text-font" to { val k = clipPanelBefore; textTab = "font"; textEditor(p.texts[0]); clipPanelBefore = k },
                             "text-motion" to { val k = clipPanelBefore; textTab = "motion"; textEditor(p.texts[0]); clipPanelBefore = k },
                             "audio" to { editingText = null; closeClipPanel(false); audioPanel() },
+                            "sound-eq" to { SoundFx.PRESETS[0].second(p.clipFx); fxTab = "eq"; fxEditor(p.clipFx, "Clip sound (A1)") { audioPanel() } },
+                            "sound-voice" to { fxTab = "voice"; fxEditor(p.clipFx, "Clip sound (A1)") { audioPanel() } },
+                            "sound-panel" to { audioPanel() },
                             "captions" to { panelOpen = false; editBottom(); captionsPanel() },
                             "film" to { panelOpen = false; editBottom(); seekTimeline(5000); filmPanel(Looks.CINEMA) },
                             "adjust-split" to { closePanel(false); adjTab = "split"; adjustPanel() },
@@ -240,7 +243,7 @@ class RollActivity : Activity() {
                         val again = object : Runnable { override fun run() {
                             if (exporting != null || exportView == null || exDissolve != null) { main.postDelayed(this, 1000); return }
                             if (p.audio.isEmpty()) return
-                            p.audio.clear(); store.save(p); log("export start (no music)"); startExport()
+                            p.audio.clear(); p.normalize = false; store.save(p); log("export start (no music, no loudness)"); startExport()
                         } }
                         main.postDelayed(again, 5000)
                     }, 4000L + shots.size * 4000L)
@@ -945,9 +948,19 @@ class RollActivity : Activity() {
 
     private fun baseEffects(): List<Effect> = listOf(Presentation.createForAspectRatio(Render.ratio(project!!), Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP))
 
+    /** The clips' sound effects, live in the editor. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private val clipFxProc = FxProcessor()
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun setupPlayer() {
         val p = project ?: return
-        val pl = ExoPlayer.Builder(this).build()
+        clipFxProc.fx = p.clipFx
+        val rf = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink? =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(clipFxProc)).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams).build()
+        }
+        val pl = ExoPlayer.Builder(this, rf).build()
         player = pl
         videoSurface?.let { pl.setVideoSurface(it) }
         glView.setGrade(p.grade); glView.setRatios(videoRatio, Render.ratio(p)); glView.hideVideo = p.vHide
@@ -1945,6 +1958,16 @@ class RollActivity : Activity() {
             addView(context.word(if (p.duck) "On" else "Off", p.duck, 14f) { snapshot(); p.duck = !p.duck; store.save(p); refreshSoundtrack(); audioPanel() })
         })
         s.addView(LrSlider(this, "Sound of the clips", p.clips.firstOrNull()?.volume ?: 1f, 0f, 2f, null, { "${(it * 100).toInt()}%" }) { v -> p.clips.forEach { it.volume = v }; clipParams() })
+        s.addView(fxButton("Clip sound effects", p.clipFx) { fxEditor(p.clipFx, "Clip sound (A1)") { store.save(p); audioPanel() } })
+        s.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(8), 0, dp(4))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(context.text("Even loudness on export", 13.5f, C.TEXT))
+                addView(context.text("−14 LUFS, peaks kept under −1 dB", 11.5f, C.FAINT))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(context.word(if (p.normalize) "On" else "Off", p.normalize, 14f) { snapshot(); p.normalize = !p.normalize; store.save(p); audioPanel() })
+        })
         p.audio.sortedBy { it.startMs }.forEach { a ->
             s.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(12), dp(2), dp(12)); background = ripple()
@@ -2064,6 +2087,7 @@ class RollActivity : Activity() {
         if (a.sourceMs > 1500) s.addView(LrSlider(this, "Starts in the file at", a.inMs / 1000f, 0f, maxOf(0.1f, (a.sourceMs - 1000) / 1000f), null, { fmt((it * 1000).toLong(), true) }) { v ->
             a.inMs = (v * 1000).toLong(); a.lengthMs = minOf(a.lengthMs, a.sourceMs - a.inMs); changed() })
         s.addView(LrSlider(this, "Length", a.lengthMs / 1000f, 0.5f, maxOf(0.6f, minOf((a.sourceMs - a.inMs) / 1000f, maxOf(1f, (p.lengthMs - a.startMs) / 1000f))), null, { "%.1f s".format(it) }) { v -> a.lengthMs = (v * 1000).toLong(); changed() })
+        s.addView(fxButton("Effects", a.fx) { val keep = clipPanelBefore; fxEditor(a.fx, a.name) { bedKey = ""; refreshSoundtrack(); audioEditor(a); clipPanelBefore = keep }; clipPanelBefore = keep })
         val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         r.addView(bare(R.drawable.i_left, "Starts here", size = 20) { a.startMs = (timeline?.time() ?: 0L).coerceAtMost(maxOf(0, p.lengthMs - 500)); changed(); again() })
         r.addView(bare(R.drawable.i_film, "From the start", size = 20) { a.startMs = 0; changed(); again() })
@@ -2081,6 +2105,108 @@ class RollActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, dp(46)))
         openClipPanel(col)
     }
+
+    // ---------------------------------------------------------------- sound effects
+
+    /** A row that opens the effects, with a line saying what's on. */
+    private fun fxButton(title: String, fx: SoundFx, open: () -> Unit): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(12), dp(12), dp(12))
+        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), pill(0x0DFFFFFF, dpf(14f), dp(1), 0x1AFFFFFF), pill(Color.WHITE, dpf(14f)))
+        addView(ImageView(context).apply { setImageResource(R.drawable.i_volume); setColorFilter(if (fx.on) C.AMBER else C.SUB) }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) })
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(context.text(title, 14.5f, C.TEXT, true))
+            addView(context.text(fxSummary(fx), 11.5f, if (fx.on) C.AMBER else C.FAINT).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(ImageView(context).apply { setImageResource(R.drawable.i_right); setColorFilter(C.SUB) }, LinearLayout.LayoutParams(dp(18), dp(18)))
+        setOnClickListener { open() }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(4) }
+    }
+
+    private fun fxSummary(f: SoundFx): String = listOfNotNull(
+        if (f.speech > 0f) "Voice isolated" else null, if (f.gate > 0f) "Silence" else null, if (f.eq.any { it != 0f }) "EQ" else null,
+        if (f.comp > 0f) "Compressor" else null, if (f.reverb > 0f) "Reverb" else null, if (f.balance != 0f) (if (f.balance < 0) "Left" else "Right") + " ${(kotlin.math.abs(f.balance) * 100).toInt()}%" else null,
+        if (f.gain != 0f) "%+.1f dB".format(f.gain) else null, if (f.limiter) "Limiter" else null).joinToString(" · ").ifEmpty { "EQ · compressor · reverb · silence · limiter · balance · voice" }
+
+    private var fxTab = "eq"
+    /** Effects for one sound: presets, then EQ, Voice, Dynamics, Space and Balance. */
+    private fun fxEditor(fx: SoundFx, title: String, done: () -> Unit) {
+        val p = project ?: return
+        player?.pause()
+        val before = SoundFx().apply { copyFrom(fx) }
+        fun again() { fxEditor(fx, title, done) }
+        fun live() { clipFxProc.fx = p.clipFx }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), 0, dp(14), dp(2))
+            addView(context.text(title, 15.5f, C.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(context.word("Reset", false, 13f) { fx.reset(); live(); again() })
+        })
+        // presets
+        val pr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), dp(4), dp(14), dp(6)) }
+        SoundFx.PRESETS.forEach { (name, set) ->
+            pr.addView(text(name, 12.5f, C.TEXT, true).apply {
+                setPadding(dp(12), dp(7), dp(12), dp(7)); background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), pill(0x14FFFFFF, dpf(16f)), pill(Color.WHITE, dpf(16f)))
+                setOnClickListener { set(fx); live(); again() }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+        }
+        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(pr) })
+        // tabs
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(18), dp(2), dp(18), dp(2)) }
+        listOf("eq" to "EQ", "voice" to "Voice", "dyn" to "Dynamics", "space" to "Reverb", "bal" to "Balance").forEach { (k, l) ->
+            tabs.addView(word(l, fxTab == k, 14f) { fxTab = k; again() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(18) })
+        }
+        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs) })
+        val s = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), dp(6)) }
+        val pm = { v: Float -> val n = (v * 100).toInt(); if (n > 0) "+$n" else "$n" }
+        val pct = { v: Float -> "${(v * 100).toInt()}" }
+        fun add(name: String, value: Float, min: Float, max: Float, f: (Float) -> String, set: (Float) -> Unit) = s.addView(LrSlider(this, name, value, min, max, null, f) { set(it); live() })
+        when (fxTab) {
+            "eq" -> {
+                s.addView(EqView(this, fx.eq) { live() })
+                s.addView(text("Drag a band up or down · ±12 dB", 11.5f, C.FAINT).apply { setPadding(dp(4), dp(2), 0, 0) })
+            }
+            "voice" -> {
+                add("Speech isolation", fx.speech, 0f, 1f, pct) { fx.speech = it }
+                s.addView(text("Keeps the voice, takes away steady noise: wind, traffic, hum, hiss.", 11.5f, C.FAINT).apply { setPadding(dp(4), 0, 0, dp(6)) })
+                add("Silence", fx.gate, 0f, 1f, pct) { fx.gate = it }
+                s.addView(text("Mutes everything quieter than this between words and phrases.", 11.5f, C.FAINT).apply { setPadding(dp(4), 0, 0, 0) })
+            }
+            "dyn" -> {
+                add("Compressor", fx.comp, 0f, 1f, pct) { fx.comp = it }
+                s.addView(text("Evens out loud and quiet parts, then brings the level up.", 11.5f, C.FAINT).apply { setPadding(dp(4), 0, 0, dp(6)) })
+                add("Gain", fx.gain, -12f, 12f, { "%+.1f dB".format(it) }) { fx.gain = it }
+                s.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(10), 0, dp(4))
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(context.text("Limiter", 13.5f, C.TEXT)); addView(context.text("Nothing goes over −1 dB, no crackle", 11.5f, C.FAINT))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(context.word(if (fx.limiter) "On" else "Off", fx.limiter, 14f) { fx.limiter = !fx.limiter; live(); again() })
+                })
+            }
+            "space" -> {
+                add("Reverb", fx.reverb, 0f, 1f, pct) { fx.reverb = it }
+                add("Room size", fx.room, 0f, 1f, { v -> when { v < 0.34f -> "Small"; v < 0.67f -> "Medium"; else -> "Hall" } }) { fx.room = it }
+            }
+            else -> {
+                add("Balance", fx.balance, -1f, 1f, { v -> when { v < -0.005f -> "L ${(-v * 100).toInt()}"; v > 0.005f -> "R ${(v * 100).toInt()}"; else -> "Centre" } }) { fx.balance = it }
+            }
+        }
+        col.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(s) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(14), 0)
+            addView(context.word("Cancel", false, 14f) { fx.copyFrom(before); live(); done() })
+            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(bare(R.drawable.i_play, "Listen", size = 18) { bedKey = ""; refreshSoundtrack(); main.postDelayed({ player?.play() }, 700) })
+            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(context.text("Done", 14f, C.AMBER, true).apply { setPadding(dp(4), dp(8), dp(4), dp(8)); background = ripple(); setOnClickListener { snapshotIfChanged(before, fx); done() } })
+        }, LinearLayout.LayoutParams(-1, dp(46)))
+        val b = bottom ?: return
+        panelOpen = true; b.removeAllViews(); b.addView(col, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun snapshotIfChanged(before: SoundFx, now: SoundFx) { if (before.key() != now.key()) project?.let { store.save(it) } }
 
     // ---------------------------------------------------------------- captions
 

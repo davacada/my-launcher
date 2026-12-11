@@ -50,6 +50,8 @@ object Mux {
             val at0 = (o.at * rate / 1000).toInt()
             for (k in 0 until pcm.size / 2) { val q = at0 + k; if (q >= n) break; acc[q * 2] += pcm[k * 2] / 32768f * o.volume; acc[q * 2 + 1] += pcm[k * 2 + 1] / 32768f * o.volume }
         }
+        // the clips' own sound through its effects
+        if (p.clipFx.on && p.clipSound()) FxChain.applyAll(acc, p.clipFx, rate).copyInto(acc)
         val clipsOnly = acc.copyOf()
         if (p.musicSound()) Audio.mix(ctx, p)?.also { android.util.Log.i("ROLLTEST", "soundtrack ${it.length()} bytes") }?.let { f ->
             // music + voice (already mixed with fades and ducking)
@@ -59,11 +61,47 @@ object Mux {
             while (bb.hasRemaining() && k < acc.size) { acc[k] += bb.get() / 32768f; k++ }
         }
         progress(70)
+        if (p.normalize) loudness(acc, rate)
         // loudness per second (for the self-test log)
         val secs = n / rate
         android.util.Log.i("ROLLTEST", "rms/s clips: " + (0 until secs).joinToString(" ") { sec -> var e = 0.0; for (k in sec * rate * 2 until (sec + 1) * rate * 2) e += clipsOnly[k] * clipsOnly[k]; "%.3f".format(Math.sqrt(e / (rate * 2))) })
         android.util.Log.i("ROLLTEST", "rms/s all:   " + (0 until secs).joinToString(" ") { sec -> var e = 0.0; for (k in sec * rate * 2 until (sec + 1) * rate * 2) e += acc[k] * acc[k]; "%.3f".format(Math.sqrt(e / (rate * 2))) })
         return ShortArray(acc.size) { i -> val v = acc[i]; val s = if (v > 0.9f) 0.9f + (v - 0.9f) / (1 + (v - 0.9f) * 10) else if (v < -0.9f) -0.9f + (v + 0.9f) / (1 - (v + 0.9f) * 10) else v; (s * 32767).toInt().coerceIn(-32768, 32767).toShort() }
+    }
+
+    /**
+     * Brings the mix to about −14 LUFS (what YouTube, Instagram and phones play at): measures the loudness of the
+     * parts that aren't silent (K-weighted, gated), sets the gain, then a look-ahead limiter keeps peaks under −1 dBFS.
+     */
+    fun loudness(acc: FloatArray, rate: Int, target: Float = -14f) {
+        val frames = acc.size / 2
+        if (frames < rate / 10) return
+        // K-weighting: a high shelf (+4 dB above ~1.7 kHz) and a high-pass at ~38 Hz
+        val sh = listOf(Biquad.make(2, 1700f, 4f, 0.71f, rate), Biquad.make(2, 1700f, 4f, 0.71f, rate))
+        val hp = listOf(HighPass(38f, rate), HighPass(38f, rate))
+        val block = rate * 4 / 10; val step = rate / 10
+        val e = FloatArray(frames)
+        for (k in 0 until frames) { var s = 0f; for (c in 0..1) { val v = hp[c].run(sh[c].run(acc[k * 2 + c])); s += v * v }; e[k] = s }
+        val blocks = ArrayList<Double>()
+        var i = 0
+        while (i + block <= frames) { var s = 0.0; for (k in i until i + block) s += e[k]; blocks.add(s / block); i += step }
+        if (blocks.isEmpty()) return
+        fun lufs(ms: Double) = -0.691 + 10 * Math.log10(ms + 1e-12)
+        val abs = blocks.filter { lufs(it) > -70 }
+        if (abs.isEmpty()) return
+        val rel = lufs(abs.average()) - 10
+        val gated = abs.filter { lufs(it) > rel }
+        val now = lufs(gated.average())
+        val gainDb = (target - now).coerceIn(-12.0, 20.0)
+        android.util.Log.i("ROLLTEST", "loudness %.1f LUFS → gain %+.1f dB".format(now, gainDb))
+        val g = Math.pow(10.0, gainDb / 20).toFloat()
+        for (k in acc.indices) acc[k] *= g
+        FxChain.applyAll(acc, SoundFx().apply { limiter = true }, rate).copyInto(acc)
+    }
+
+    class HighPass(f: Float, rate: Int) {
+        private val q = Biquad.highPass(f, rate)
+        fun run(x: Float) = q.run(x)
     }
 
     /** Plays [pcm] (stereo 48 kHz) [speed] times faster without changing its pitch. */
