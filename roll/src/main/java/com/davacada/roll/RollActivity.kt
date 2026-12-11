@@ -231,6 +231,7 @@ class RollActivity : Activity() {
                             "film" to { panelOpen = false; editBottom(); seekTimeline(5000); filmPanel(Looks.CINEMA) },
                             "adjust-split" to { closePanel(false); adjTab = "split"; adjustPanel() },
                             "adjust-effects" to { closePanel(false); adjTab = "effects"; adjustPanel() },
+                            "adjust-overlays" to { closePanel(false); adjTab = "overlays"; adjustPanel() },
                             "adjust-skin" to { closePanel(false); adjTab = "mix"; mixColor = 8; p.grade.skinHue = 0.42f; p.grade.skinSat = 0.22f; p.grade.skinLum = 0.06f; p.grade.skinUnify = 0.3f; applyGrade(); adjustPanel() },
                             "home" to { closePanel(true); store.save(p); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Anja promo")).apply { aspect = "16:9"; grade.look = "bleach" }); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Piel Tropico")).apply { grade.look = "none" }); releasePlayer(); project = null; home() },
                             "updates" to { updater.check(); updateSheet() },
