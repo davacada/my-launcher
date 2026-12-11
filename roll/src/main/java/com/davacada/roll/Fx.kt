@@ -282,21 +282,23 @@ class FxProcessor : BaseAudioProcessor() {
         return f
     }
 
+    private var bytes = ByteArray(0)
     override fun queueInput(input: ByteBuffer) {
+        // read everything first: the buffer we write into can be the very one we were given
         val size = input.remaining()
-        val out = replaceOutputBuffer(size)
+        if (bytes.size < size) bytes = ByteArray(size)
+        input.get(bytes, 0, size)
         val f = fx
-        if (f == null || !f.on) { chain = null; out.put(input); out.flip(); return }
+        if (f == null || !f.on) { chain = null; val out = replaceOutputBuffer(size); out.put(bytes, 0, size); out.flip(); return }
         val k = f.key() + inputAudioFormat.sampleRate
         if (k != key || chain == null) { key = k; chain = FxChain(SoundFx().apply { copyFrom(f) }, inputAudioFormat.sampleRate) }
         val ch = inputAudioFormat.channelCount
         val frames = size / 2 / ch
         if (tmp.size < frames * 2) tmp = FloatArray(frames * 2)
-        val sb = input.order(ByteOrder.nativeOrder()).asShortBuffer()
+        val sb = ByteBuffer.wrap(bytes, 0, frames * 2 * ch).order(ByteOrder.nativeOrder()).asShortBuffer()
         for (i in 0 until frames) { val l = sb.get() / 32768f; val r = if (ch == 2) sb.get() / 32768f else l; tmp[i * 2] = l; tmp[i * 2 + 1] = r }
-        input.position(input.position() + frames * 2 * ch)
         chain!!.process(tmp, frames)
-        out.order(ByteOrder.nativeOrder())
+        val out = replaceOutputBuffer(frames * 2 * ch).order(ByteOrder.nativeOrder())
         for (i in 0 until frames) {
             if (ch == 2) { out.putShort(s16(tmp[i * 2])); out.putShort(s16(tmp[i * 2 + 1])) } else out.putShort(s16((tmp[i * 2] + tmp[i * 2 + 1]) * 0.5f))
         }
