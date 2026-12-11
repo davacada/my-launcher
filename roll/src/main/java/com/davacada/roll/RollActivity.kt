@@ -2456,9 +2456,9 @@ class RollActivity : Activity() {
                             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(6), dp(4), dp(6), dp(4)); background = ripple()
                             addView(View(context).apply { background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(k.swatch); if (on) setStroke(dp(2), C.AMBER) else setStroke(dp(1), 0x33FFFFFF) } },
                                 LinearLayout.LayoutParams(dp(34), dp(34)))
-                            addView(context.text(k.name, 11f, if (on) C.AMBER else C.SUB, on).apply { setPadding(0, dp(4), 0, 0) })
+                            addView(context.text(k.name, 11f, if (on) C.AMBER else C.SUB, on).apply { setPadding(0, dp(4), 0, 0); maxLines = 1; gravity = Gravity.CENTER })
                             setOnClickListener { g.skinHue = k.hue; g.skinSat = k.sat; g.skinLum = k.lum; g.skinUnify = k.unify; applyGrade(); val keep = gradeBefore; panelOpen = false; adjustPanel(); gradeBefore = keep }
-                        })
+                        }, LinearLayout.LayoutParams(dp(70), -2))
                     }
                     s.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
                     add("Hue", g.skinHue, -1f, 1f, intArrayOf(0xFFE08C98.toInt(), 0xFFD4A07E.toInt(), 0xFFE0B054.toInt()), pm) { g.skinHue = it }
