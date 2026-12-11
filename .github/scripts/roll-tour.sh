@@ -19,3 +19,4 @@ adb exec-out screencap -p > tourland.png
 cat rt.txt
 for f in tour*.png; do ffmpeg -loglevel error -i $f -vf "scale='if(gt(iw,ih),900,-2)':'if(gt(iw,ih),-2,900)'" -y s_$f; echo "BEGIN-$f"; base64 -w0 s_$f; echo; echo "END-$f"; done
 grep -n -A20 "FATAL EXCEPTION" <(adb logcat -d) | head -40 || true
+adb logcat -d | grep -a -B2 -A25 "ExoPlayerImplInternal\|Playback error" | head -80 || true
