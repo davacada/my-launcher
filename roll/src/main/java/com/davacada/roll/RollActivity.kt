@@ -2006,9 +2006,9 @@ class RollActivity : Activity() {
             addView(context.word(if (p.duck) "On" else "Off", p.duck, 14f) { snapshot(); p.duck = !p.duck; store.save(p); refreshSoundtrack(); audioPanel() })
         })
         s.addView(text("VOLUME", 11f, C.SUB, true).apply { letterSpacing = 0.14f; setPadding(dp(2), dp(10), 0, dp(2)) })
-        a@ run {
+        run {
             val sel = timeline?.selected ?: -1
-            val c = p.clips.getOrNull(sel)?.takeIf { it.still != "gap" } ?: return@a
+            val c = p.clips.getOrNull(sel)?.takeIf { it.still != "gap" } ?: return@run
             s.addView(LrSlider(this, "Clip ${sel + 1}", c.volume, 0f, 2f, null, { if (it == 0f) "Muted" else "${(it * 100).toInt()}%" }) { v -> c.volume = v; clipParams() })
         }
                 s.addView(LrSlider(this, "Sound of the clips", p.clips.firstOrNull()?.volume ?: 1f, 0f, 2f, null, { "${(it * 100).toInt()}%" }) { v -> p.clips.forEach { it.volume = v }; clipParams() })
