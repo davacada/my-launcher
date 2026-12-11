@@ -108,11 +108,11 @@ class Timeline(ctx: Context) : View(ctx) {
     private val edgeX get() = midX - timeMs * pxPerMs
 
     // ---------------------------------------------------------------- colours (Resolve-ish greys, blue video, green audio)
-    private val panel = Paint().apply { color = 0xFF1A1B1E.toInt() }
-    private val trackBg = Paint().apply { color = 0xFF222327.toInt() }
-    private val trackBg2 = Paint().apply { color = 0xFF1F2023.toInt() }
-    private val rulerBg = Paint().apply { color = 0xFF151619.toInt() }
-    private val ruler = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9A9CA3.toInt(); textSize = dp(9.5f); typeface = Typeface.MONOSPACE }
+    private val panel = Paint().apply { color = Themes.mix(C.BG, C.TEXT, 0.1f) }
+    private val trackBg = Paint().apply { color = Themes.mix(C.BG, C.TEXT, 0.13f) }
+    private val trackBg2 = Paint().apply { color = Themes.mix(C.BG, C.TEXT, 0.115f) }
+    private val rulerBg = Paint().apply { color = Themes.mix(C.BG, C.TEXT, 0.075f) }
+    private val ruler = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.SUB; textSize = dp(9.5f); typeface = Typeface.MONOSPACE }
     private val tick = Paint().apply { color = 0x66A0A3AA }
     private val videoBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3D5A86.toInt() }
     private val videoTop = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF5677AB.toInt() }
@@ -122,19 +122,19 @@ class Timeline(ctx: Context) : View(ctx) {
     private val titleBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF7A56B5.toInt() }
     private val captionBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3F8F7A.toInt() }
     private val adjustBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB0577E.toInt() }
-    private val gapBg = Paint().apply { color = 0xFF16171A.toInt() }
+    private val gapBg = Paint().apply { color = Themes.mix(C.BG, C.TEXT, 0.07f) }
     private val gapLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF; strokeWidth = dp(1f) }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF2F2F2.toInt(); textSize = dp(10f); typeface = Typeface.create("sans-serif-medium", Typeface.BOLD) }
-    private val sel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF29B38.toInt(); style = Paint.Style.STROKE; strokeWidth = dp(2.2f) }
-    private val amber = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF29B38.toInt() }
-    private val playhead = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE5483B.toInt() }
+    private val sel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.AMBER; style = Paint.Style.STROKE; strokeWidth = dp(2.2f) }
+    private val amber = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.AMBER }
+    private val playhead = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.PLAYHEAD }
     private val plus = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x26FFFFFF }
     private val plusLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); strokeWidth = dp(2f); strokeCap = Paint.Cap.ROUND }
     private val dim = Paint().apply { color = 0x99000000.toInt() }
     private val hint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x669A9CA3; textSize = dp(10f) }
-    private val headBg = Paint().apply { color = 0xFF2A2B2F.toInt() }
-    private val headLine = Paint().apply { color = 0xFF111214.toInt() }
-    private val headName = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD8D9DD.toInt(); textSize = dp(11f); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }
+    private val headBg = Paint().apply { color = C.BAR }
+    private val headLine = Paint().apply { color = Themes.mix(C.BG, C.TEXT, 0.04f) }
+    private val headName = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Themes.mix(C.TEXT, C.SUB, 0.2f); textSize = dp(11f); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }
     private val btnBg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val btnText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD) }
     private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = dp(9.5f); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }
@@ -209,7 +209,7 @@ class Timeline(ctx: Context) : View(ctx) {
             if (x < headW - dp(10f) || x > width + dp(20f)) return@forEachIndexed
             val y = vTop + vH / 2; val rr = dp(if (clip.trans != "none") 7f else 5f)
             diamond.reset(); diamond.moveTo(x, y - rr); diamond.lineTo(x + rr, y); diamond.lineTo(x, y + rr); diamond.lineTo(x - rr, y); diamond.close()
-            jointFill.color = if (clip.trans != "none") 0xFFF29B38.toInt() else 0xFFE8E8EA.toInt()
+            jointFill.color = if (clip.trans != "none") C.AMBER else 0xFFE8E8EA.toInt()
             c.drawPath(diamond, jointShadow); c.drawPath(diamond, jointFill)
         }
 
@@ -388,22 +388,22 @@ class Timeline(ctx: Context) : View(ctx) {
             if (b.key != "v+" && b.rect.bottom < rulerH) continue
             val k = b.key
             if (k == "v+" || k == "a+") {
-                btnBg.color = 0xFF34363B.toInt(); c.drawRoundRect(b.rect, dp(4f), dp(4f), btnBg)
-                btnText.color = 0xFFF29B38.toInt(); btnText.textSize = dp(10f)
+                btnBg.color = Themes.mix(C.BG, C.TEXT, 0.2f); c.drawRoundRect(b.rect, dp(4f), dp(4f), btnBg)
+                btnText.color = C.AMBER; btnText.textSize = dp(10f)
                 c.drawText(if (k == "v+") "+ video" else "+ audio", b.rect.centerX(), b.rect.centerY() + dp(3.5f), btnText)
                 continue
             }
             val kind = k.last()
-            val active = when (kind) { 'M' -> 0xFFE5483B.toInt(); 'S' -> 0xFFE8C547.toInt(); 'L' -> 0xFFD8D9DD.toInt(); 'H' -> 0xFF8E6BD0.toInt(); else -> 0xFFF29B38.toInt() }
-            btnBg.color = if (b.on) active else 0xFF3A3C41.toInt()
+            val active = when (kind) { 'M' -> 0xFFE5483B.toInt(); 'S' -> 0xFFE8C547.toInt(); 'L' -> 0xFFD8D9DD.toInt(); 'H' -> 0xFF8E6BD0.toInt(); else -> C.AMBER }
+            btnBg.color = if (b.on) active else Themes.mix(C.BG, C.TEXT, 0.22f)
             c.drawRoundRect(b.rect, dp(3f), dp(3f), btnBg)
-            val fg = if (b.on) 0xFF111111.toInt() else 0xFFC9CACF.toInt()
+            val fg = if (b.on) 0xFF111111.toInt() else Themes.mix(C.TEXT, C.SUB, 0.25f)
             when (kind) {
                 'M', 'S' -> { btnText.color = fg; btnText.textSize = dp(10.5f); c.drawText(kind.toString(), b.rect.centerX(), b.rect.centerY() + dp(3.8f), btnText) }
                 else -> {
                     val dr = icon(when (kind) { 'L' -> R.drawable.i_lock; 'H' -> if (b.on) R.drawable.i_eye_off else R.drawable.i_eye; else -> R.drawable.i_add })
                     val s = dp(12f).toInt(); val cx = b.rect.centerX().toInt(); val cy = b.rect.centerY().toInt()
-                    dr.setBounds(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2); dr.setTint(if (kind == '+') 0xFFF29B38.toInt() else fg); dr.draw(c)
+                    dr.setBounds(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2); dr.setTint(if (kind == '+') C.AMBER else fg); dr.draw(c)
                 }
             }
         }
@@ -457,7 +457,7 @@ class Timeline(ctx: Context) : View(ctx) {
     // a V1 clip being lifted to another track: its index, and where it is drawn while it follows the finger
     private var lift = -1; private var lifting = false; private var liftX = 0f; private var liftY = 0f
     private val ghost = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x995B8BD6.toInt() }
-    private val ghostLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF2A541.toInt(); style = Paint.Style.STROKE; strokeWidth = dp(2f) }
+    private val ghostLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.AMBER; style = Paint.Style.STROKE; strokeWidth = dp(2f) }
     /** The track a lifted clip would land on: 0.. = V2.., -1 = V1, -2 = nowhere. Above the top track makes a new one (up to V3). */
     private fun dropTrack(y: Float): Int {
         val k = ovTrackAt(y)

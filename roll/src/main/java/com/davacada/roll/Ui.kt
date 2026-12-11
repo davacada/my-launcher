@@ -22,13 +22,22 @@ import android.widget.TextView
 import kotlin.random.Random
 
 /** Matt black with grain, warm off-white text, amber for what's active. No boxes around buttons. */
+/** The app's colours: set from the chosen theme ([Themes.use]) before any screen is built. */
 object C {
     const val BLACK = 0xFF000000.toInt()
-    const val TEXT = 0xFFEFE8DF.toInt()
-    const val SUB = 0xFF9A9086.toInt()
-    const val FAINT = 0xFF6B6259.toInt()
-    const val AMBER = 0xFFF2A541.toInt()
-    const val PANEL = 0xF20C0C0C.toInt()
+    @JvmField var BG = 0xFF000000.toInt()
+    @JvmField var TEXT = 0xFFEFE8DF.toInt()
+    @JvmField var SUB = 0xFF9A9086.toInt()
+    @JvmField var FAINT = 0xFF6B6259.toInt()
+    /** The accent (amber in the default theme). */
+    @JvmField var AMBER = 0xFFF2A541.toInt()
+    /** Ink on top of the accent. */
+    @JvmField var ON = 0xFF141008.toInt()
+    @JvmField var SURF = 0xFF141414.toInt()
+    @JvmField var BAR = 0xFF2A2B2F.toInt()
+    @JvmField var PANEL = 0xF20C0C0C.toInt()
+    @JvmField var PLAYHEAD = 0xFFE5483B.toInt()
+    @JvmField var MONO_ALL = false
     const val LINE = 0x1FFFFFFF
     const val MONO = "monospace"
 }
@@ -42,11 +51,12 @@ fun Context.grain(): Drawable {
     val r = Random(9)
     val px = IntArray(n * n) {
         val v = r.nextFloat()
-        when { v > 0.8f -> Color.argb(5 + r.nextInt(9), 255, 255, 255); else -> 0 }
+        val t = Themes.current
+        when { v > 0.8f -> Themes.alpha(t.grain, ((5 + r.nextInt(9)) * t.grainAmount).coerceAtMost(60f) / 255f); else -> 0 }
     }
     val bm = Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888).apply { density = resources.displayMetrics.densityDpi }
     val tile = BitmapDrawable(resources, bm).apply { setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT) }
-    return LayerDrawable(arrayOf(GradientDrawable().apply { setColor(0xFF000000.toInt()) }, tile))
+    return LayerDrawable(arrayOf(GradientDrawable().apply { setColor(C.BG) }, tile))
 }
 
 fun pill(color: Int, radius: Float, stroke: Int = 0, strokeColor: Int = 0) = GradientDrawable().apply {
@@ -57,7 +67,7 @@ fun ripple(mask: Drawable? = null) = RippleDrawable(ColorStateList.valueOf(0x22F
 
 fun Context.text(s: CharSequence, sp: Float, color: Int = C.TEXT, bold: Boolean = false, mono: Boolean = false) = TextView(this).apply {
     text = s; setTextColor(color); setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-    typeface = when { mono -> Typeface.create(C.MONO, if (bold) Typeface.BOLD else Typeface.NORMAL); bold -> Typeface.create("sans-serif-medium", Typeface.BOLD); else -> Typeface.DEFAULT }
+    typeface = when { mono || C.MONO_ALL -> Typeface.create(C.MONO, if (bold) Typeface.BOLD else Typeface.NORMAL); bold -> Typeface.create("sans-serif-medium", Typeface.BOLD); else -> Typeface.DEFAULT }
 }
 
 /** A borderless button: an icon with a small word under it (or just the icon). */
