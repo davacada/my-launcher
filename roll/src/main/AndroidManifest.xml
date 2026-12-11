@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Voiceovers. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Updates: check GitHub for a newer build and install it. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Auto captions use the phone's speech recogniser. -->
     <queries>
         <intent>

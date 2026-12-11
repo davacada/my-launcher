@@ -61,6 +61,14 @@ class RollActivity : Activity() {
     private var exporting: Render.Job? = null
     private val undo = ArrayList<String>(); private val redo = ArrayList<String>()
 
+    /** Updates from GitHub; checked once when Roll opens, and from the update sheet. */
+    private val updater by lazy { Updater(this) { onUpdateState() } }
+    private var updateSheetOpen = false
+    private fun onUpdateState() {
+        if (updateSheetOpen) updateSheet()
+        else if (project == null && updater.step == Updater.Step.AVAILABLE) home()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Projects(this)
@@ -77,10 +85,12 @@ class RollActivity : Activity() {
         home()
         if (savedInstanceState == null) intent?.getStringExtra("selftest")?.let { selfTest() }
         if (savedInstanceState == null) intent?.let { receiveShare(it) }
+        if (savedInstanceState == null && intent?.getStringExtra("selftest") == null) updater.check()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == Updater.ACTION_INSTALLED) { updater.onResult(intent); return }
         setIntent(intent)
         receiveShare(intent)
     }
@@ -223,6 +233,7 @@ class RollActivity : Activity() {
                             "adjust-effects" to { closePanel(false); adjTab = "effects"; adjustPanel() },
                             "adjust-skin" to { closePanel(false); adjTab = "mix"; mixColor = 8; p.grade.skinHue = 0.42f; p.grade.skinSat = 0.22f; p.grade.skinLum = 0.06f; p.grade.skinUnify = 0.3f; applyGrade(); adjustPanel() },
                             "home" to { closePanel(true); store.save(p); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Anja promo")).apply { aspect = "16:9"; grade.look = "bleach" }); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Piel Tropico")).apply { grade.look = "none" }); releasePlayer(); project = null; home() },
+                            "updates" to { updater.check(); updateSheet() },
                             "aspect" to { closePanel(false); aspectMenu() },
                         ) + (if (intent?.getStringExtra("selftest") == "tour-land") listOf<Pair<String, () -> Unit>>(
                             "panel-left" to { closeSheet(); prefs().edit().putBoolean("panelLeft", true).apply(); relayout() },
@@ -326,6 +337,13 @@ class RollActivity : Activity() {
                 addView(context.text(if (luts > 0) "LUTs · $luts" else "Add LUT", 12.5f, C.SUB, true))
                 setOnClickListener { pickLut() }
             })
+            if (updater.step == Updater.Step.AVAILABLE) addView(context.text("Update", 12.5f, 0xFF141008.toInt(), true).apply {
+                setPadding(dp(12), dp(8), dp(12), dp(8)); background = pill(C.AMBER, dpf(18f)); setOnClickListener { updateSheet() }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.i_more); setColorFilter(C.SUB); setPadding(dp(8), dp(8), dp(8), dp(8)); background = ripple(); contentDescription = "About and updates"
+                setOnClickListener { updateSheet() }
+            }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(4) })
         })
 
         // greeting
@@ -414,6 +432,36 @@ class RollActivity : Activity() {
         screen.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(col) }, FrameLayout.LayoutParams(-1, -1))
     }
 
+    /** About Roll and updates: the installed build, check, download and install. */
+    private fun updateSheet() {
+        val u = updater
+        val col = vcol()
+        col.addView(headline("Roll ${u.versionName}", "Build ${u.installed}"))
+        val (title, sub) = when (u.step) {
+            Updater.Step.IDLE -> "Check for updates" to "Looks for a newer build on GitHub"
+            Updater.Step.CHECKING -> "Checking…" to null
+            Updater.Step.LATEST -> u.message to "Tap to check again"
+            Updater.Step.AVAILABLE -> "Install build ${u.newBuild}" to (if (u.message.startsWith("Allow")) u.message else "Downloads it and installs over this one · your projects stay")
+            Updater.Step.DOWNLOADING -> u.message to null
+            Updater.Step.INSTALLING -> u.message to null
+            Updater.Step.FAILED -> u.message to "Tap to try again"
+        }
+        col.addView(action(if (u.step == Updater.Step.AVAILABLE) R.drawable.i_down else R.drawable.i_redo, title, sub, if (u.step == Updater.Step.AVAILABLE) C.AMBER else C.TEXT) {
+            when (u.step) {
+                Updater.Step.AVAILABLE -> u.install()
+                Updater.Step.FAILED -> if (u.newBuild > u.installed) u.install() else u.check()
+                Updater.Step.CHECKING, Updater.Step.DOWNLOADING, Updater.Step.INSTALLING -> {}
+                else -> u.check()
+            }
+        })
+        if (u.step == Updater.Step.DOWNLOADING) col.addView(View(this).apply { background = pill(C.AMBER, dpf(2f)) },
+            LinearLayout.LayoutParams((resources.displayMetrics.widthPixels - dp(40)) * u.progress.coerceIn(0.02f, 1f).let { (it * 1000).toInt() } / 1000, dp(4)).apply { topMargin = dp(4) })
+        col.addView(text("Updates come from github.com/davacada/my-launcher", 11.5f, C.FAINT).apply { setPadding(dp(4), dp(14), 0, 0) })
+        val again = updateSheetOpen
+        sheet(col, { updateSheetOpen = false }, animate = !again)
+        updateSheetOpen = true
+    }
+
     /** A small section heading with a thin rule and an optional count. */
     private fun sectionLabel(title: String, count: String?): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), 0, dp(22), dp(12))
@@ -470,7 +518,7 @@ class RollActivity : Activity() {
     private var sheetView: View? = null
     private var sheetClosed: (() -> Unit)? = null
 
-    private fun sheet(content: View, onClose: (() -> Unit)? = null) {
+    private fun sheet(content: View, onClose: (() -> Unit)? = null, animate: Boolean = true) {
         closeSheet()
         val dim = FrameLayout(this).apply { setBackgroundColor(0xA6000000.toInt()); isClickable = true; setOnClickListener { closeSheet() } }
         val card = LinearLayout(this).apply {
@@ -489,7 +537,8 @@ class RollActivity : Activity() {
         dim.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         root.addView(dim, FrameLayout.LayoutParams(-1, -1))
         sheetView = dim; sheetClosed = onClose
-        card.translationY = dpf(400f); card.animate().translationY(0f).setDuration(230).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        if (animate) card.translationY = dpf(400f)
+        card.animate().translationY(0f).setDuration(230).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         card.requestApplyInsets()
     }
 
