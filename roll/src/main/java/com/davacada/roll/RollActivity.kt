@@ -937,8 +937,11 @@ class RollActivity : Activity() {
         bar.addView(barBtn(R.drawable.i_paste, "Paste", if (clipboard != null) C.TEXT else C.FAINT) { pasteAtPlayhead() }, LinearLayout.LayoutParams(-2, -1))
         bar.addView(barBtn(R.drawable.i_split, "Blade") { split() }, LinearLayout.LayoutParams(-2, -1))
         bar.addView(barBtn(R.drawable.i_freeze, "Freeze") { freezeFrame() }, LinearLayout.LayoutParams(-2, -1))
+        bar.addView(barBtn(R.drawable.i_trans, "Transition") {
+            val sel = timeline?.selected ?: -1
+            when { sel < 0 -> toast("Tap a clip first"); sel >= p.clips.size - 1 -> toast("The last clip has nothing after it"); else -> transitionPanel(sel) } }, LinearLayout.LayoutParams(-2, -1))
         bar.addView(barBtn(R.drawable.i_text, "Text") { addText() }, LinearLayout.LayoutParams(-2, -1))
-        bar.addView(barBtn(R.drawable.i_adjust, "Adjustment") { addAdjust() }, LinearLayout.LayoutParams(-2, -1))
+        bar.addView(barBtn(R.drawable.i_layer, "Adjustment layer") { addAdjust() }, LinearLayout.LayoutParams(-2, -1))
         bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         bar.addView(barBtn(R.drawable.i_magnet, "Snap", if (snapOn) C.AMBER else C.FAINT) { prefs().edit().putBoolean("snap", !tl.snapOn).apply(); toast(if (tl.snapOn) "Snap off" else "Snap on"); editBottom() }, LinearLayout.LayoutParams(-2, -1))
         col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(bar) }, LinearLayout.LayoutParams(-1, dp(38)))
@@ -962,15 +965,11 @@ class RollActivity : Activity() {
         val dim = if (sel >= 0) C.TEXT else C.FAINT
         listOf(
             bare(R.drawable.i_transform, "Transform", if (sel >= 0 || project?.overlays?.any { it.id == timeline?.selectedText } == true) C.TEXT else C.FAINT) { transformMenu() },
-            bare(R.drawable.i_trans, "Transition", if (sel >= 0 && sel < (project?.clips?.size ?: 0) - 1) C.TEXT else C.FAINT) {
-                when { sel < 0 -> toast("Tap a clip first"); sel >= (project?.clips?.size ?: 0) - 1 -> toast("The last clip has nothing after it"); else -> transitionPanel(sel) } },
             bare(R.drawable.i_music, "Audio") { audioPanel() },
             bare(R.drawable.i_cc, "Captions") { captionsPanel() },
             // with an adjustment layer selected these grade that layer only; otherwise the whole edit
             bare(R.drawable.i_filter, "Film") { selectedAdjust()?.let { a -> editAdjust(a) { filmPanel(Looks.FILM) } } ?: filmPanel(Looks.FILM) },
             bare(R.drawable.i_adjust, "Adjust") { selectedAdjust()?.let { a -> editAdjust(a) { adjustPanel() } } ?: adjustPanel() },
-            bare(R.drawable.i_fx, "Overlay") { selectedAdjust()?.let { a -> editAdjust(a) { overlayPanel() } } ?: overlayPanel() },
-            bare(if (project?.mute == true) R.drawable.i_mute else R.drawable.i_volume, "Volume") { if (sel >= 0) volumeMenu(sel) else soundMenu() },
             bare(R.drawable.i_trash, "Delete", if (sel >= 0 || timeline?.selectedText != null) C.TEXT else C.FAINT) { deleteSelected() },
         ).forEach { row.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(2); marginEnd = dp(2) }) }
     }
@@ -2006,7 +2005,21 @@ class RollActivity : Activity() {
             addView(context.text("Music dips under the voice", 13.5f, C.TEXT), LinearLayout.LayoutParams(0, -2, 1f))
             addView(context.word(if (p.duck) "On" else "Off", p.duck, 14f) { snapshot(); p.duck = !p.duck; store.save(p); refreshSoundtrack(); audioPanel() })
         })
-        s.addView(LrSlider(this, "Sound of the clips", p.clips.firstOrNull()?.volume ?: 1f, 0f, 2f, null, { "${(it * 100).toInt()}%" }) { v -> p.clips.forEach { it.volume = v }; clipParams() })
+        s.addView(text("VOLUME", 11f, C.SUB, true).apply { letterSpacing = 0.14f; setPadding(dp(2), dp(10), 0, dp(2)) })
+        a@ run {
+            val sel = timeline?.selected ?: -1
+            val c = p.clips.getOrNull(sel)?.takeIf { it.still != "gap" } ?: return@a
+            s.addView(LrSlider(this, "Clip ${sel + 1}", c.volume, 0f, 2f, null, { if (it == 0f) "Muted" else "${(it * 100).toInt()}%" }) { v -> c.volume = v; clipParams() })
+        }
+                s.addView(LrSlider(this, "Sound of the clips", p.clips.firstOrNull()?.volume ?: 1f, 0f, 2f, null, { "${(it * 100).toInt()}%" }) { v -> p.clips.forEach { it.volume = v }; clipParams() })
+        s.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(4), 0, dp(2))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(context.text("Mute the whole edit", 13.5f, C.TEXT)); addView(context.text(if (p.mute) "Exports will be silent" else "Clips, music and voice all off", 11.5f, C.FAINT))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(context.word(if (p.mute) "Muted" else "Off", p.mute, 14f) { snapshot(); p.mute = !p.mute; store.save(p); clipParams(); audioPanel() })
+        })
         s.addView(fxButton("Clip sound effects", p.clipFx) { fxEditor(p.clipFx, "Clip sound (A1)") { store.save(p); audioPanel() } })
         s.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(8), 0, dp(4))
@@ -2552,15 +2565,27 @@ class RollActivity : Activity() {
     /** Adjust, laid out like Lightroom: Light, Color and Effects, each a set of fine sliders. */
     private var adjTab = "light"
     private var mixColor = 0
+    /** Light · Color · Mix · Split · Effects · Overlays — the tabs of Adjust. */
+    private fun adjustTabs(): LinearLayout {
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), 0, dp(14), dp(2)) }
+        listOf(Triple("light", R.drawable.i_sun, "Light"), Triple("color", R.drawable.i_drop, "Color"), Triple("mix", R.drawable.i_filter, "Mix"), Triple("split", R.drawable.i_split, "Split"),
+            Triple("effects", R.drawable.i_fx, "Effects"), Triple("overlays", R.drawable.i_overlay, "Overlays")).forEach { (k, ic, l) ->
+            tabs.addView(bare(ic, l, if (adjTab == k) C.AMBER else C.SUB, 20) {
+                adjTab = k; val keep = gradeBefore; panelOpen = false
+                if (k == "overlays") overlayPanel() else adjustPanel()
+                gradeBefore = keep
+            })
+        }
+        tabs.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        return tabs
+    }
+
     private fun adjustPanel() {
+        if (adjTab == "overlays") { overlayPanel(); return }
         val p = project ?: return
         val g = p.grade
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), 0, dp(14), dp(2)) }
-        listOf(Triple("light", R.drawable.i_sun, "Light"), Triple("color", R.drawable.i_drop, "Color"), Triple("mix", R.drawable.i_filter, "Mix"), Triple("split", R.drawable.i_split, "Split"), Triple("effects", R.drawable.i_fx, "Effects")).forEach { (k, ic, l) ->
-            tabs.addView(bare(ic, l, if (adjTab == k) C.AMBER else C.SUB, 20) { adjTab = k; val keep = gradeBefore; panelOpen = false; adjustPanel(); gradeBefore = keep })
-        }
-        tabs.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val tabs = adjustTabs()
         tabs.addView(word("Reset", false, 13f) {
             when (adjTab) {
                 "light" -> { g.exposure = 0f; g.contrast = 0f; g.highlights = 0f; g.shadows = 0f; g.whites = 0f; g.blacks = 0f; g.fade = 0f }
@@ -2681,7 +2706,8 @@ class RollActivity : Activity() {
         val p = project ?: return
         val g = p.grade
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(text("OVERLAYS", 11f, C.SUB, true).apply { letterSpacing = 0.14f; setPadding(dp(18), dp(4), 0, dp(8)) })
+        adjTab = "overlays"
+        col.addView(adjustTabs().apply { setPadding(paddingLeft, 0, paddingRight, dp(8)) })
         val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), 0, dp(14), 0) }
         strip.addView(overlayTile("none", "None", g.overlay == "none"))
         Overlays.ALL.forEach { k -> strip.addView(overlayTile(k.id, k.name, g.overlay == k.id)) }
