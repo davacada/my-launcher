@@ -458,7 +458,7 @@ class RollActivity : Activity() {
             LinearLayout.LayoutParams((resources.displayMetrics.widthPixels - dp(40)) * u.progress.coerceIn(0.02f, 1f).let { (it * 1000).toInt() } / 1000, dp(4)).apply { topMargin = dp(4) })
         col.addView(text("Updates come from github.com/davacada/my-launcher", 11.5f, C.FAINT).apply { setPadding(dp(4), dp(14), 0, 0) })
         val again = updateSheetOpen
-        sheet(col, { updateSheetOpen = false }, animate = !again)
+        sheet(col, !again) { updateSheetOpen = false }
         updateSheetOpen = true
     }
 
@@ -518,7 +518,7 @@ class RollActivity : Activity() {
     private var sheetView: View? = null
     private var sheetClosed: (() -> Unit)? = null
 
-    private fun sheet(content: View, onClose: (() -> Unit)? = null, animate: Boolean = true) {
+    private fun sheet(content: View, animate: Boolean = true, onClose: (() -> Unit)? = null) {
         closeSheet()
         val dim = FrameLayout(this).apply { setBackgroundColor(0xA6000000.toInt()); isClickable = true; setOnClickListener { closeSheet() } }
         val card = LinearLayout(this).apply {
