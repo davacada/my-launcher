@@ -468,7 +468,10 @@ class Timeline(ctx: Context) : View(ctx) {
         if (inked) c.drawRect(r, ink)
         val box = RectF(r)
         extra?.invoke(RectF(box.left, box.top + dp(10f), box.right, box.bottom))
+        val keep = label.color
+        if (skin != "neon" && skin != "hud" && Color.luminance(bg.color) > 0.55f) label.color = 0xFF141414.toInt()
         c.save(); c.clipRect(box); c.drawText(text, box.left + dp(5f), box.top + dp(10.5f), label); c.restore()
+        label.color = keep
         if (on) {
             c.drawRoundRect(box, dp(3f), dp(3f), sel)
             c.drawRect(box.left, box.top, box.left + dp(5f), box.bottom, amber); c.drawRect(box.right - dp(5f), box.top, box.right, box.bottom, amber)
