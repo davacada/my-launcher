@@ -3,6 +3,10 @@ package com.davacada.roll
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -132,6 +136,65 @@ class Timeline(ctx: Context) : View(ctx) {
         textSize = dp(10f) * Themes.current.scale; typeface = Themes.face(context, true) ?: Typeface.create("sans-serif-medium", Typeface.BOLD)
     }
     private val sel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.AMBER; style = Paint.Style.STROKE; strokeWidth = dp(2.2f) }
+
+    // ---- skins: how clips, sound and the playhead are drawn in each style
+    private val skin = Themes.current.skin
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val fillP = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shp = Path()
+    init {
+        if (skin == "neon") setLayerType(LAYER_TYPE_SOFTWARE, null)   // the glow needs it
+        if (skin == "console") { ruler.color = 0xFFFF9F0A.toInt(); ruler.typeface = Themes.face(context, false) ?: Typeface.MONOSPACE }
+        if (skin == "hud" || skin == "neon" || skin == "comic") ruler.typeface = Themes.face(context, false) ?: ruler.typeface
+    }
+    private fun seedOf(r: RectF) = ((r.left / 7f).toInt() * 31 + (r.top / 5f).toInt()) and 0xFFFF
+
+    /** The outline of a clip or bar in this style. */
+    private fun shape(r: RectF, seed: Int, base: Float): Path {
+        shp.reset()
+        when (skin) {
+            "hud" -> { val k = min(dp(7f), r.height() / 3); shp.moveTo(r.left + k, r.top); shp.lineTo(r.right, r.top); shp.lineTo(r.right - k, r.bottom); shp.lineTo(r.left, r.bottom); shp.close() }
+            "comic" -> { val j = dp(1.6f); val a = ((seed % 5) - 2) * j / 2; val b = (((seed / 5) % 5) - 2) * j / 2
+                shp.moveTo(r.left, r.top + a); shp.lineTo(r.right, r.top - a); shp.lineTo(r.right - b, r.bottom + b); shp.lineTo(r.left + b, r.bottom - b); shp.close() }
+            "sumi" -> { val q = r.height() / 2; val v = (seed % 7) / 7f
+                shp.addRoundRect(r, floatArrayOf(q * (0.9f + v), q * 0.8f, q * 0.25f, q * 0.3f, q * (1.1f - v * 0.5f), q, q * 0.2f, q * 0.35f), Path.Direction.CW) }
+            "chrome" -> shp.addRoundRect(r, r.height() / 2, r.height() / 2, Path.Direction.CW)
+            "neon" -> shp.addRoundRect(r, min(dp(10f), r.height() / 2), min(dp(10f), r.height() / 2), Path.Direction.CW)
+            "console" -> shp.addRoundRect(r, dp(2f), dp(2f), Path.Direction.CW)
+            else -> shp.addRoundRect(r, base, base, Path.Direction.CW)
+        }
+        return shp
+    }
+
+    /** Fill a clip or bar in this style ([color] is its track colour). */
+    private fun body(c: Canvas, r: RectF, color: Int, seed: Int, base: Float) {
+        val path = shape(r, seed, base)
+        fillP.shader = null; fillP.clearShadowLayer(); fillP.style = Paint.Style.FILL
+        when (skin) {
+            "hud" -> { fillP.color = Themes.alpha(C.AMBER, 0.12f); c.drawPath(path, fillP) }
+            "neon" -> { fillP.color = Themes.alpha(color, 0.08f); c.drawPath(path, fillP) }
+            "chrome" -> { fillP.shader = LinearGradient(0f, r.top, 0f, r.bottom, intArrayOf(Themes.mix(color, Color.WHITE, 0.7f), Themes.mix(color, Color.BLACK, 0.35f), Themes.mix(color, Color.WHITE, 0.3f), Themes.mix(color, Color.WHITE, 0.8f)), floatArrayOf(0f, 0.48f, 0.53f, 1f), Shader.TileMode.CLAMP); c.drawPath(path, fillP); fillP.shader = null }
+            "console" -> { fillP.color = color; c.drawPath(path, fillP) }
+            "sumi" -> { fillP.color = Themes.alpha(color, 0.9f); c.drawPath(path, fillP) }
+            else -> { fillP.color = color; c.drawPath(path, fillP) }
+        }
+        rim(c, r, path, color)
+    }
+
+    /** The outline on top: wireframe, neon tube, ink border, metal key edge. */
+    private fun rim(c: Canvas, r: RectF, path: Path, color: Int) {
+        edge.clearShadowLayer()
+        when (skin) {
+            "hud" -> { edge.color = C.AMBER; edge.strokeWidth = dp(1f); c.drawPath(path, edge) }
+            "neon" -> { edge.color = color; edge.strokeWidth = dp(2f); edge.setShadowLayer(dp(5f), 0f, 0f, color); c.drawPath(path, edge); edge.clearShadowLayer() }
+            "comic" -> { edge.color = 0xFFF2F2F2.toInt(); edge.strokeWidth = dp(2.4f); c.drawPath(path, edge) }
+            "console" -> {
+                fillP.color = 0x40FFFFFF; c.drawRect(r.left + dp(1f), r.top, r.right - dp(1f), r.top + dp(1f), fillP)
+                fillP.color = 0xFF000000.toInt(); c.drawRect(r.left, r.bottom - dp(2.5f), r.right, r.bottom, fillP)
+            }
+            "chrome" -> { edge.color = 0x66FFFFFF; edge.strokeWidth = dp(1f); c.drawPath(path, edge) }
+        }
+    }
     private val amber = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.AMBER }
     private val playhead = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.PLAYHEAD }
     private val plus = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x26FFFFFF }
@@ -216,7 +279,12 @@ class Timeline(ctx: Context) : View(ctx) {
             val y = vTop + vH / 2; val rr = dp(if (clip.trans != "none") 7f else 5f)
             diamond.reset(); diamond.moveTo(x, y - rr); diamond.lineTo(x + rr, y); diamond.lineTo(x, y + rr); diamond.lineTo(x - rr, y); diamond.close()
             jointFill.color = if (clip.trans != "none") C.AMBER else 0xFFE8E8EA.toInt()
-            c.drawPath(diamond, jointShadow); c.drawPath(diamond, jointFill)
+            when {
+                skin == "comic" && clip.trans != "none" -> { val tp = Paint(label).apply { color = C.AMBER; textSize = dp(13f); textAlign = Paint.Align.CENTER; setShadowLayer(0.01f, dp(1.5f), dp(1.5f), 0xFFF2F2F2.toInt()) }; c.save(); c.rotate(-10f, x, y); c.drawText("ZAP!", x, y + dp(4f), tp); c.restore() }
+                skin == "hud" -> { edge.color = C.AMBER; edge.strokeWidth = dp(1f); jointFill.color = if (clip.trans != "none") C.AMBER else C.BG; c.drawPath(diamond, jointFill); c.drawPath(diamond, edge) }
+                skin == "neon" -> { edge.color = if (clip.trans != "none") C.AMBER else 0xFFFFFFFF.toInt(); edge.strokeWidth = dp(1.6f); edge.setShadowLayer(dp(4f), 0f, 0f, edge.color); c.drawPath(diamond, edge); edge.clearShadowLayer() }
+                else -> { c.drawPath(diamond, jointShadow); c.drawPath(diamond, jointFill) }
+            }
         }
 
         // T1: titles and captions
@@ -248,9 +316,7 @@ class Timeline(ctx: Context) : View(ctx) {
         }
         // playhead: red, full height
         val cx = midX
-        c.drawRect(cx - dp(0.8f), dp(10f), cx + dp(0.8f), height.toFloat(), playhead)
-        val ph = Path().apply { moveTo(cx - dp(6f), dp(12f)); lineTo(cx + dp(6f), dp(12f)); lineTo(cx + dp(6f), dp(18f)); lineTo(cx, dp(23f)); lineTo(cx - dp(6f), dp(18f)); close() }
-        c.drawPath(ph, playhead)
+        drawPlayhead(c, cx)
 
         // a clip being moved to another track follows the finger
         val lifted = (moving as? Clip)?.takeIf { lifting } ?: p.clips.getOrNull(lift)?.takeIf { lifting }
@@ -266,6 +332,46 @@ class Timeline(ctx: Context) : View(ctx) {
         drawHeaders(c, p)
     }
 
+    private fun drawPlayhead(c: Canvas, cx: Float) {
+        val hgt = height.toFloat()
+        playhead.clearShadowLayer(); playhead.shader = null; playhead.style = Paint.Style.FILL
+        when (skin) {
+            "hud" -> {
+                c.drawRect(cx - dp(0.5f), dp(14f), cx + dp(0.5f), hgt, playhead)
+                edge.color = playhead.color; edge.strokeWidth = dp(1f); r.set(cx - dp(8f), dp(2f), cx + dp(8f), dp(14f)); c.drawRect(r, edge)
+                val t = Path().apply { moveTo(cx - dp(3.5f), dp(5f)); lineTo(cx + dp(3.5f), dp(5f)); lineTo(cx, dp(11f)); close() }; c.drawPath(t, playhead)
+            }
+            "neon" -> { playhead.setShadowLayer(dp(6f), 0f, 0f, C.AMBER); c.drawRect(cx - dp(1f), dp(4f), cx + dp(1f), hgt, playhead); playhead.clearShadowLayer() }
+            "chrome" -> {
+                playhead.shader = LinearGradient(cx - dp(1.5f), 0f, cx + dp(1.5f), 0f, intArrayOf(0xFF8A93A8.toInt(), 0xFFFFFFFF.toInt(), 0xFF8A93A8.toInt()), null, Shader.TileMode.CLAMP)
+                c.drawRoundRect(cx - dp(1.5f), dp(12f), cx + dp(1.5f), hgt, dp(1.5f), dp(1.5f), playhead)
+                playhead.shader = RadialGradient(cx - dp(2f), dp(7f), dp(9f), intArrayOf(0xFFFFFFFF.toInt(), 0xFF7D879C.toInt(), 0xFF2A3040.toInt()), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+                c.drawCircle(cx, dp(9f), dp(7f), playhead); playhead.shader = null
+            }
+            "comic" -> {
+                c.drawRect(cx - dp(2f), 0f, cx + dp(2f), hgt, playhead)
+                r.set(cx - dp(15f), 0f, cx + dp(15f), dp(13f)); c.drawRect(r, playhead)
+                fillP.color = 0xFFF2F2F2.toInt(); val tp = Paint(label).apply { color = 0xFFF2F2F2.toInt(); textAlign = Paint.Align.CENTER; textSize = dp(10f) }
+                c.drawText("NOW!", cx, dp(10.5f), tp)
+            }
+            "console" -> {
+                playhead.setShadowLayer(dp(4f), 0f, 0f, playhead.color); c.drawRect(cx - dp(1f), dp(4f), cx + dp(1f), hgt, playhead); playhead.clearShadowLayer()
+                fillP.color = 0xFF000000.toInt(); c.drawRoundRect(cx - dp(7f), dp(1f), cx + dp(7f), dp(11f), dp(2f), dp(2f), fillP); c.drawCircle(cx, dp(6f), dp(3f), playhead)
+            }
+            "sumi" -> {
+                c.drawRect(cx - dp(1f), dp(14f), cx + dp(1f), hgt, playhead)
+                c.drawRoundRect(cx - dp(9f), dp(1f), cx + dp(9f), dp(17f), dp(2f), dp(2f), playhead)
+                val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.BG; textAlign = Paint.Align.CENTER; textSize = dp(11f); typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD) }
+                c.drawText("今", cx, dp(13f), tp)
+            }
+            else -> {
+                c.drawRect(cx - dp(0.8f), dp(10f), cx + dp(0.8f), hgt, playhead)
+                val ph = Path().apply { moveTo(cx - dp(6f), dp(12f)); lineTo(cx + dp(6f), dp(12f)); lineTo(cx + dp(6f), dp(18f)); lineTo(cx, dp(23f)); lineTo(cx - dp(6f), dp(18f)); close() }
+                c.drawPath(ph, playhead)
+            }
+        }
+    }
+
     private fun drawClip(c: Canvas, clip: Clip, i: Int, a: Float, b: Float) = drawClipAt(c, clip, a, b, vTop, i == selected)
 
     private fun drawClipAt(c: Canvas, clip: Clip, a: Float, b: Float, top: Float, isSel: Boolean) {
@@ -279,7 +385,7 @@ class Timeline(ctx: Context) : View(ctx) {
             return
         }
         c.save()
-        clipPath.reset(); clipPath.addRoundRect(r, dp(4f), dp(4f), Path.Direction.CW); c.clipPath(clipPath)
+        clipPath.reset(); clipPath.addPath(shape(r, seedOf(r), dp(4f))); c.clipPath(clipPath)
         c.drawRect(r, videoBg)
         // a name strip on top, film frames below (like Resolve's thumbnails)
         val strip = dp(13f)
@@ -298,7 +404,10 @@ class Timeline(ctx: Context) : View(ctx) {
             }
             fx += fw
         }
+        if (skin == "chrome") { fillP.shader = LinearGradient(0f, r.top, 0f, r.bottom, intArrayOf(0x55FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x33FFFFFF), floatArrayOf(0f, 0.4f, 0.8f, 1f), Shader.TileMode.CLAMP); c.drawRect(r, fillP); fillP.shader = null }
+        if (skin == "hud") { fillP.color = Themes.alpha(C.AMBER, 0.12f); c.drawRect(r, fillP) }
         c.restore()
+        rim(c, r, clipPath, videoBg.color)
         if (inked) c.drawRect(r, ink)
         val tags = listOfNotNull(if (clip.speed != 1f) "${trim(clip.speed)}×" else null, if (clip.kenBurns) "KB" else null, if (clip.fit) "fit" else null)
         if (tags.isNotEmpty()) {
@@ -322,7 +431,7 @@ class Timeline(ctx: Context) : View(ctx) {
             c.save(); c.clipRect(r); c.drawText("no sound", r.left + dp(5f), r.top + dp(18f), hint); c.restore()
             return
         }
-        c.drawRoundRect(r, dp(3f), dp(3f), audioBg)
+        body(c, r, audioBg.color, seedOf(r), dp(3f))
         drawWave(c, clip.uri, clip.sourceMs, RectF(r), clip.startMs, clip.speed, clip.volume)
         if (selected >= 0 && project?.clips?.getOrNull(selected) === clip) c.drawRoundRect(r, dp(3f), dp(3f), sel)
     }
@@ -338,7 +447,14 @@ class Timeline(ctx: Context) : View(ctx) {
             val ms = fromMs + ((x - rr.left) / pxPerMs * speed).toLong()
             val v = (pk.getOrNull((ms / 25).toInt()) ?: 0f) * vol
             val h = min(1f, v) * half
-            c.drawLine(x, mid - h, x, mid + h, wave)
+            when (skin) {
+                "console" -> { wave.color = when { v > 0.85f -> 0xFFFF3B30.toInt(); v > 0.6f -> 0xFFFFD60A.toInt(); else -> 0xFF30D158.toInt() }; c.drawRect(x, rr.bottom - dp(2f) - h * 2, x + dp(1.6f), rr.bottom - dp(2f), wave) }
+                "hud" -> { wave.color = C.AMBER; var yy = mid - h; while (yy <= mid + h) { c.drawRect(x, yy, x + dp(1f), yy + dp(1f), wave); yy += dp(3f) } }
+                "neon" -> { wave.color = Themes.current.clips?.get(2) ?: C.AMBER; wave.setShadowLayer(dp(3f), 0f, 0f, wave.color); c.drawLine(x, mid - h, x, mid + h, wave); wave.clearShadowLayer() }
+                "comic" -> { wave.color = 0xFFF2F2F2.toInt(); c.drawLine(x - h * 0.3f, mid + h, x + h * 0.3f, mid - h, wave) }
+                "sumi" -> { wave.color = Themes.alpha(C.TEXT, 0.75f); wave.strokeWidth = dp(1.6f); c.drawLine(x, mid - h * 0.6f, x + dp(2f), mid + h * 0.6f, wave) }
+                else -> c.drawLine(x, mid - h, x, mid + h, wave)
+            }
             x += dp(2f)
         }
         c.restore()
@@ -348,7 +464,7 @@ class Timeline(ctx: Context) : View(ctx) {
     private fun bar(c: Canvas, a: Float, b: Float, top: Float, h: Float, bg: Paint, text: String, on: Boolean, extra: ((RectF) -> Unit)?) {
         if (b < headW || a > width) return
         r.set(a + dp(1f), top + dp(1f), b - dp(1f), top + h - dp(1f))
-        c.drawRoundRect(r, dp(3f), dp(3f), bg)
+        body(c, r, bg.color, seedOf(r), dp(3f))
         if (inked) c.drawRect(r, ink)
         val box = RectF(r)
         extra?.invoke(RectF(box.left, box.top + dp(10f), box.right, box.bottom))
@@ -385,7 +501,9 @@ class Timeline(ctx: Context) : View(ctx) {
         c.drawRect(0f, 0f, headW, height.toFloat(), headBg)
         c.drawRect(headW - dp(1f), 0f, headW, height.toFloat(), headLine)
         c.save(); c.clipRect(0f, rulerH, headW, height.toFloat())
-        fun name(n: String, top: Float, h: Float) { c.drawText(n, dp(5f), top + h / 2 + dp(4f), headName); c.drawRect(0f, top + h + gap / 2, headW, top + h + gap / 2 + 1, headLine) }
+        fun name(n0: String, top: Float, h: Float) {
+            val n = if (skin != "sumi") n0 else when { n0 == "V1" -> "映"; n0 == "A1" -> "音"; n0.startsWith("A") -> "楽" + n0.drop(1); n0.startsWith("T") -> "題" + n0.drop(1); n0.startsWith("FX") -> "効" + n0.drop(2); n0.startsWith("V") -> "映" + n0.drop(1); else -> n0 }
+            c.drawText(n, dp(5f), top + h / 2 + dp(4f), headName); c.drawRect(0f, top + h + gap / 2, headW, top + h + gap / 2 + 1, headLine) }
         name("V1", vTop, vH); name("A1", a1Top, aH)
         for (k in 0 until fxN()) name("FX${k + 1}", fxTop(k), fxH)
         for (k in 0 until tN()) name("T${k + 1}", tTop(k), tH)

@@ -74,18 +74,48 @@ fun Context.grain(): Drawable {
         val sheen = 0.03f + 0.07f * (1f - kotlin.math.abs(along - 0.5f) * 2f)
         px[y * n + x] = Themes.alpha(0xFFFFFFFF.toInt(), sheen)
     }
+    if (t.pattern == "hud") for (y in 0 until n) if (y % 4 == 0) for (x in 0 until n) px[y * n + x] = Themes.alpha(t.grain, 0.045f)
+    if (t.pattern == "brick") for (y in 0 until n) for (x in 0 until n) {
+        // dark bricks 64 x 24 with mortar, every other row shifted
+        val row = y / 24; val bx = (x + if (row % 2 == 1) 32 else 0) % 64
+        px[y * n + x] = if (y % 24 < 2 || bx < 2) 0x66000000 else Themes.alpha(0xFF2A1F26.toInt(), 0.35f + 0.2f * ((x * 7 + y * 13) % 11) / 11f)
+    }
+    if (t.pattern == "brushed") { val rr = Random(3); for (y in 0 until n) { val line = rr.nextFloat() * 0.05f; for (x in 0 until n) px[y * n + x] = Themes.alpha(0xFFFFFFFF.toInt(), line + rr.nextFloat() * 0.012f) } }
+    if (t.pattern == "paper") { val rr = Random(5); for (i in px.indices) px[i] = if (rr.nextFloat() > 0.93f) Themes.alpha(t.grain, 0.03f + rr.nextFloat() * 0.03f) else 0
+        repeat(90) { var x = rr.nextInt(n).toFloat(); var y = rr.nextInt(n).toFloat(); val a = rr.nextFloat() * 6.28f
+            repeat(14) { val xi = ((x.toInt() % n) + n) % n; val yi = ((y.toInt() % n) + n) % n; px[yi * n + xi] = Themes.alpha(t.grain, 0.07f); x += kotlin.math.cos(a); y += kotlin.math.sin(a) } } }
     if (t.pattern == "plain") for (i in px.indices) if (px[i] != 0) px[i] = Themes.alpha(t.grain, 0.03f)
     val bm = Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888).apply { density = resources.displayMetrics.densityDpi }
     val tile = BitmapDrawable(resources, bm).apply { setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT) }
-    return LayerDrawable(arrayOf(GradientDrawable().apply { setColor(C.BG) }, tile))
+    val layers = arrayListOf<Drawable>(GradientDrawable().apply { setColor(C.BG) })
+    fun glow(c: Int, cx: Float, cy: Float, r: Float) = GradientDrawable().apply { gradientType = GradientDrawable.RADIAL_GRADIENT; colors = intArrayOf(c, 0); setGradientCenter(cx, cy); gradientRadius = resources.displayMetrics.widthPixels * r }
+    when (t.pattern) {
+        "hud" -> layers.add(glow(0x1A5DFFA0, 0.5f, 0.38f, 0.9f))
+        "blobs" -> { layers.add(glow(0x803B2A7A.toInt(), 0.1f, 0.08f, 0.75f)); layers.add(glow(0x700F5A6A, 0.95f, 0.7f, 0.7f)); layers.add(glow(0x40FF7AD9, 0.2f, 0.95f, 0.5f)) }
+        "brick" -> layers.add(glow(0x22FF4FD8, 0.5f, 0.1f, 0.8f))
+    }
+    layers.add(tile)
+    return LayerDrawable(layers.toTypedArray())
 }
 
 /** A filled shape. Themes decide its corners (square for Brutalist) and whether it gets an ink outline. */
 fun pill(color: Int, radius: Float, stroke: Int = 0, strokeColor: Int = 0) = GradientDrawable().apply {
     val t = Themes.current
+    val solid = Color.alpha(color) >= 0xC0 && color != Color.WHITE
     setColor(color); cornerRadius = radius * t.radius
+    if (t.skin == "sumi" && radius > 0) { val q = radius * t.radius; cornerRadii = floatArrayOf(q * 1.7f, q * 1.7f, q * 0.35f, q * 0.35f, q * 1.9f, q * 1.9f, q * 0.3f, q * 0.3f) }
+    if (solid) when (t.fill) {
+        // wireframe / neon tube: a see-through fill with a lit outline
+        "outline" -> { setColor(Themes.alpha(color, 0.14f)); setStroke((if (t.skin == "neon") 2f else 1.2f).let { (it * C.DENSITY).toInt() }, color) }
+        // mirror metal: light, dark band, light
+        "metal" -> { orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            colors = intArrayOf(Themes.mix(color, Color.WHITE, 0.75f), Themes.mix(color, Color.BLACK, 0.35f), Themes.mix(color, Color.WHITE, 0.35f), Themes.mix(color, Color.WHITE, 0.85f)) }
+        // a hardware key: lit from above, with a dark edge
+        "bevel" -> { orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            colors = intArrayOf(Themes.mix(color, Color.WHITE, 0.18f), Themes.mix(color, Color.BLACK, 0.22f)); setStroke((1 * C.DENSITY).toInt(), 0xFF000000.toInt()) }
+    }
     if (stroke > 0) setStroke(stroke, if (t.border > 0 && strokeColor != 0) C.TEXT else strokeColor)
-    else if (t.border > 0 && Color.alpha(color) >= 0xC0 && color != Color.WHITE) setStroke((t.border * C.DENSITY).toInt().coerceAtLeast(1), C.TEXT)
+    else if (t.border > 0 && solid) setStroke((t.border * C.DENSITY).toInt().coerceAtLeast(1), C.TEXT)
 }
 
 fun ripple(mask: Drawable? = null) = RippleDrawable(ColorStateList.valueOf(Themes.alpha(C.TEXT, 0.13f)), null, mask)

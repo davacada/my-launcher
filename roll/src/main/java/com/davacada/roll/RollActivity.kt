@@ -89,6 +89,8 @@ class RollActivity : Activity() {
         if (savedInstanceState == null) intent?.getStringExtra("selftest")?.let { selfTest() }
         if (savedInstanceState == null) intent?.let { receiveShare(it) }
         if (savedInstanceState == null && intent?.getStringExtra("selftest") == null) updater.check()
+        // back into the edit you were in after a theme change
+        getSharedPreferences("roll", MODE_PRIVATE).let { pr -> pr.getString("reopen", null)?.let { id -> pr.edit().remove("reopen").apply(); store.all().firstOrNull { it.id == id }?.let { open(it) } } }
     }
 
     /** Dark status-bar icons on the paper themes. */
@@ -245,7 +247,7 @@ class RollActivity : Activity() {
                             "adjust-skin" to { closePanel(false); adjTab = "mix"; mixColor = 8; p.grade.skinHue = 0.42f; p.grade.skinSat = 0.22f; p.grade.skinLum = 0.06f; p.grade.skinUnify = 0.3f; applyGrade(); adjustPanel() },
                             "home" to { closePanel(true); store.save(p); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Anja promo")).apply { aspect = "16:9"; grade.look = "bleach" }); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Piel Tropico")).apply { grade.look = "none" }); releasePlayer(); project = null; home() },
                             "updates" to { updater.check(); updateSheet() },
-                        ) + Themes.ALL.filter { it.id in listOf("obsidian", "ember", "velvet", "carbon", "synth", "abyss", "stealth") }.flatMap { t -> listOf<Pair<String, () -> Unit>>(
+                        ) + Themes.ALL.filter { it.id in listOf("hud", "neon", "chrome", "comic", "console", "sumi") }.flatMap { t -> listOf<Pair<String, () -> Unit>>(
                             "theme-${t.id}" to {
                                 closeSheet(); updateSheetOpen = false; Themes.use(t); root.background = grain(); applyBars()
                                 releasePlayer(); timeline = null; open(p)
@@ -347,7 +349,7 @@ class RollActivity : Activity() {
         col.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), dp(18), dp(14), dp(4))
             addView(ImageView(context).apply { setImageResource(R.drawable.ic_reel); setColorFilter(C.AMBER) }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(12) })
-            addView(context.text("ROLL", 17f, C.TEXT).apply { typeface = Themes.face(context, true) ?: brand; letterSpacing = if (Themes.current.bold != null) 0.08f else 0.32f; if (Themes.current.bold != null) textSize = 22f * Themes.current.scale }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(context.text("ROLL", 17f, C.TEXT).apply { typeface = Themes.brand(context) ?: brand; letterSpacing = if (Themes.current.bold != null) 0.08f else 0.32f; if (Themes.current.bold != null) textSize = 22f * Themes.current.scale }, LinearLayout.LayoutParams(0, -2, 1f))
             val luts = store.lutDir.listFiles()?.size ?: 0
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(8), dp(14), dp(8))
@@ -467,7 +469,11 @@ class RollActivity : Activity() {
                 addView(ThemeSwatch(context, t, on), LinearLayout.LayoutParams(dp(104), dp(132)))
                 addView(context.text(t.name, 13f, if (on) C.AMBER else C.TEXT, true).apply { setPadding(dp(2), dp(7), 0, 0); maxLines = 1 })
                 addView(context.text(t.blurb, 11f, C.FAINT).apply { setPadding(dp(2), dp(1), 0, 0); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
-                setOnClickListener { if (!on) { Themes.save(this@RollActivity, t); closeSheet(); updateSheetOpen = false; recreate() } }
+                setOnClickListener { if (!on) {
+                    Themes.save(this@RollActivity, t); closeSheet(); updateSheetOpen = false
+                    project?.let { store.save(it); getSharedPreferences("roll", MODE_PRIVATE).edit().putString("reopen", it.id).apply() }
+                    recreate()
+                } }
             }, LinearLayout.LayoutParams(dp(104), -2).apply { marginEnd = dp(12) })
         }
         col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
@@ -838,6 +844,11 @@ class RollActivity : Activity() {
             addView(context.text("Export", 14.5f, C.AMBER, true))
             setOnClickListener { openExport() }
         })
+        // ⋯ : themes and updates from anywhere
+        top.addView(ImageView(this).apply {
+            setImageResource(R.drawable.i_more); setColorFilter(C.SUB); setPadding(dp(8), dp(8), dp(8), dp(8)); background = ripple(); contentDescription = "Themes and updates"
+            setOnClickListener { player?.pause(); updateSheet() }
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
         col.addView(top)
         // preview
         previewBox = object : FrameLayout(this) {

@@ -23,47 +23,52 @@ class RollTheme(
     val pattern: String = "grain",         // grain · scan (CRT lines) · dots (halftone) · plain
     val clips: IntArray? = null,           // timeline colours: video, video strip, music, voice, title, caption, adjust
     val tilt: Boolean = false,             // stickers: buttons sit slightly crooked
+    val skin: String = "std",              // how the timeline draws: std · hud · neon · chrome · comic · console · sumi
+    val fill: String = "flat",             // filled buttons: flat · outline (wire/neon) · metal (chrome) · bevel (hardware)
+    val brand: String? = null,             // the ROLL wordmark font
+    val shadowColor: Int = 0,              // colour of the hard shadow (0 = ink/black)
 )
 
 object Themes {
     val ALL = listOf(
         RollTheme("matte", "Matte", "Black with grain, amber light",
             0xFF000000.toInt(), 0xFFEFE8DF.toInt(), 0xFF9A9086.toInt(), 0xFF6B6259.toInt(), 0xFFF2A541.toInt(), 0xFF141008.toInt()),
-        RollTheme("obsidian", "Obsidian", "Black glass, ice-blue light",
-            0xFF07090D.toInt(), 0xFFE8EEF7.toInt(), 0xFF8A94A8.toInt(), 0xFF586176.toInt(), 0xFF7CC8FF.toInt(), 0xFF041220.toInt(),
-            grain = 0xFF9FD6FF.toInt(), grainAmount = 0.8f, playhead = 0xFF7CC8FF.toInt(),
-            face = "ui_grotesk.ttf", bold = "ui_grotesk.ttf", radius = 1.35f, pattern = "grain",
-            clips = intArrayOf(0xFF1E3A5C.toInt(), 0xFF2B5584.toInt(), 0xFF1B4D52.toInt(), 0xFF22666C.toInt(), 0xFF4A3F7A.toInt(), 0xFF2E5E7A.toInt(), 0xFF5A3A6E.toInt())),
-        RollTheme("ember", "Ember", "Charcoal with a glowing orange core",
-            0xFF0C0806.toInt(), 0xFFF6E7DC.toInt(), 0xFFAA8C7B.toInt(), 0xFF6E584B.toInt(), 0xFFFF5A1F.toInt(), 0xFF190700.toInt(),
-            grain = 0xFFFF7A3A.toInt(), grainAmount = 1.7f, playhead = 0xFFFFC24A.toInt(),
-            face = "ui_grotesk.ttf", bold = "f_archivo.ttf", radius = 0.7f, pattern = "grain",
-            clips = intArrayOf(0xFF5A2411.toInt(), 0xFF7A3417.toInt(), 0xFF3E2A1F.toInt(), 0xFF56392A.toInt(), 0xFF8A4A12.toInt(), 0xFF6B3A1E.toInt(), 0xFF7A1F1F.toInt())),
-        RollTheme("velvet", "Midnight cinema", "Navy velvet seats, gold lettering",
-            0xFF06071A.toInt(), 0xFFF2EADA.toInt(), 0xFF9D95B6.toInt(), 0xFF625C7F.toInt(), 0xFFD9B25F.toInt(), 0xFF1A1405.toInt(),
-            grain = 0xFFD9B25F.toInt(), grainAmount = 0.9f, playhead = 0xFFE8C77A.toInt(),
-            face = "ui_grotesk.ttf", bold = "f_dmserif.ttf", radius = 0.55f, pattern = "grain",
-            clips = intArrayOf(0xFF2A2559.toInt(), 0xFF3A3478.toInt(), 0xFF1F3A4A.toInt(), 0xFF2A4D60.toInt(), 0xFF6B4A1E.toInt(), 0xFF5A3F5E.toInt(), 0xFF6A2738.toInt())),
-        RollTheme("carbon", "Carbon", "Carbon fibre and racing red",
-            0xFF0A0A0B.toInt(), 0xFFEDEDEE.toInt(), 0xFF8E8E94.toInt(), 0xFF5E5E64.toInt(), 0xFFE10600.toInt(), 0xFFFFFFFF.toInt(),
-            grain = 0xFFFFFFFF.toInt(), grainAmount = 0.5f, playhead = 0xFFE10600.toInt(),
-            face = "ui_grotesk.ttf", bold = "f_archivo.ttf", caps = true, radius = 0.25f, pattern = "weave",
-            clips = intArrayOf(0xFF2E2F33.toInt(), 0xFF3C3D42.toInt(), 0xFF26282B.toInt(), 0xFF35373B.toInt(), 0xFF8A0E0B.toInt(), 0xFF4A4C52.toInt(), 0xFFB30F0A.toInt())),
-        RollTheme("synth", "Synthwave", "Purple night, neon grid to the horizon",
-            0xFF0A0317.toInt(), 0xFFF4E9FF.toInt(), 0xFFA48CCB.toInt(), 0xFF6B5692.toInt(), 0xFFFF3CAC.toInt(), 0xFF1A0012.toInt(),
-            grain = 0xFF3CF0FF.toInt(), grainAmount = 1f, playhead = 0xFF3CF0FF.toInt(),
-            face = "ui_grotesk.ttf", bold = "ui_grotesk.ttf", radius = 0.9f, pattern = "grid",
-            clips = intArrayOf(0xFF4B1F7A.toInt(), 0xFF6A2BA8.toInt(), 0xFF14506B.toInt(), 0xFF176A8C.toInt(), 0xFFA01F6E.toInt(), 0xFF2F3F9E.toInt(), 0xFF8C2BA0.toInt())),
-        RollTheme("abyss", "Abyss", "Deep sea, glowing creatures",
-            0xFF010A0D.toInt(), 0xFFD8F6F1.toInt(), 0xFF6DA59F.toInt(), 0xFF456C67.toInt(), 0xFF2EF2C9.toInt(), 0xFF00140F.toInt(),
-            grain = 0xFF2EF2C9.toInt(), grainAmount = 1.3f, playhead = 0xFF8AF7FF.toInt(),
-            face = "ui_grotesk.ttf", bold = "ui_grotesk.ttf", radius = 1.4f, pattern = "dots",
-            clips = intArrayOf(0xFF0D3B44.toInt(), 0xFF125060.toInt(), 0xFF0E3F36.toInt(), 0xFF135447.toInt(), 0xFF1F3F6B.toInt(), 0xFF155E5A.toInt(), 0xFF3B2E6B.toInt())),
-        RollTheme("stealth", "Stealth", "Night-ops olive, stencil labels, grid",
-            0xFF0C0E0A.toInt(), 0xFFE2E5D4.toInt(), 0xFF949883.toInt(), 0xFF61654F.toInt(), 0xFFC6D36A.toInt(), 0xFF141705.toInt(),
-            grain = 0xFFC6D36A.toInt(), grainAmount = 0.8f, playhead = 0xFFC6D36A.toInt(),
-            face = "f_spacemono.ttf", bold = "f_archivo.ttf", caps = true, radius = 0f, border = 1f, pattern = "grid",
-            clips = intArrayOf(0xFF3A4128.toInt(), 0xFF4A5233.toInt(), 0xFF2E3A2F.toInt(), 0xFF3B4A3C.toInt(), 0xFF5C5A2A.toInt(), 0xFF46503A.toInt(), 0xFF6B3E26.toInt())),
+        RollTheme("hud", "HUD", "Fighter-jet visor, green wireframe",
+            0xFF020805.toInt(), 0xFFB8FFD6.toInt(), 0xFF4FBF84.toInt(), 0xFF2E7A52.toInt(), 0xFF5DFFA0.toInt(), 0xFF5DFFA0.toInt(),
+            grain = 0xFF5DFFA0.toInt(), grainAmount = 0.6f, playhead = 0xFF5DFFA0.toInt(),
+            face = "ui_techmono.ttf", bold = "ui_techmono.ttf", brand = "ui_orbitron.ttf", scale = 1.05f, caps = true, radius = 0f, pattern = "hud",
+            skin = "hud", fill = "outline",
+            clips = intArrayOf(0xFF0E3A24.toInt(), 0xFF145A36.toInt(), 0xFF0C2E1E.toInt(), 0xFF123E28.toInt(), 0xFF1A4A2E.toInt(), 0xFF1E5A3A.toInt(), 0xFF2A5A1E.toInt())),
+        RollTheme("neon", "Neon sign", "Lit tubes on a dark brick wall",
+            0xFF0D0A0C.toInt(), 0xFFFFE3F4.toInt(), 0xFFB48AA6.toInt(), 0xFF7A5A70.toInt(), 0xFFFF4FD8.toInt(), 0xFFFF4FD8.toInt(),
+            grain = 0xFFFF4FD8.toInt(), grainAmount = 0.5f, playhead = 0xFFFFFFFF.toInt(),
+            face = "ui_tiltneon.ttf", bold = "ui_tiltneon.ttf", brand = "ui_monoton.ttf", radius = 1.6f, pattern = "brick",
+            skin = "neon", fill = "outline",
+            clips = intArrayOf(0xFF4FF3FF.toInt(), 0xFF4FF3FF.toInt(), 0xFF7DFF6A.toInt(), 0xFF7DFF6A.toInt(), 0xFFFF4FD8.toInt(), 0xFFFFD23F.toInt(), 0xFFB57BFF.toInt())),
+        RollTheme("chrome", "Liquid chrome", "Y2K mirror metal and bubbles",
+            0xFF05050A.toInt(), 0xFFE9EEF7.toInt(), 0xFF8E97AC.toInt(), 0xFF5D6680.toInt(), 0xFF9FB4D8.toInt(), 0xFF101420.toInt(),
+            grain = 0xFFB8C8FF.toInt(), grainAmount = 0.6f, playhead = 0xFFE6ECF6.toInt(),
+            face = "ui_grotesk.ttf", bold = "ui_unbounded.ttf", brand = "ui_unbounded.ttf", radius = 2.2f, pattern = "blobs",
+            skin = "chrome", fill = "metal",
+            clips = intArrayOf(0xFF8E9AB4.toInt(), 0xFFB8C3D8.toInt(), 0xFF7AF0FF.toInt(), 0xFFB6FF7A.toInt(), 0xFFFF7AD9.toInt(), 0xFFB07AFF.toInt(), 0xFFFFD27A.toInt())),
+        RollTheme("comic", "Comic noir", "Black ink, halftone, one red",
+            0xFF0B0B0B.toInt(), 0xFFF2F2F2.toInt(), 0xFFA8A8A8.toInt(), 0xFF707070.toInt(), 0xFFE3172B.toInt(), 0xFFF2F2F2.toInt(),
+            grain = 0xFF9A9A9A.toInt(), grainAmount = 1f, playhead = 0xFFE3172B.toInt(),
+            face = "ui_grotesk.ttf", bold = "ui_bangers.ttf", brand = "ui_bangers.ttf", scale = 1.05f, caps = true, radius = 0.4f, border = 2.5f, shadow = 3f, pattern = "dots",
+            skin = "comic", shadowColor = 0xFFE3172B.toInt(), tilt = true,
+            clips = intArrayOf(0xFF1D1D1D.toInt(), 0xFF2A2A2A.toInt(), 0xFF1D1D1D.toInt(), 0xFF2A2A2A.toInt(), 0xFFF2F2F2.toInt(), 0xFFE3172B.toInt(), 0xFFE3172B.toInt())),
+        RollTheme("console", "Studio console", "Rack hardware, keys and LED meters",
+            0xFF16171A.toInt(), 0xFFDCDFE5.toInt(), 0xFF8E929B.toInt(), 0xFF5E626B.toInt(), 0xFFFF9F0A.toInt(), 0xFF1A0D00.toInt(),
+            grain = 0xFFFFFFFF.toInt(), grainAmount = 0.5f, playhead = 0xFFFF9F0A.toInt(),
+            face = "ui_inter.ttf", bold = "ui_inter.ttf", brand = "ui_inter.ttf", caps = true, radius = 0.25f, pattern = "brushed",
+            skin = "console", fill = "bevel",
+            clips = intArrayOf(0xFF2A3A52.toInt(), 0xFF35496A.toInt(), 0xFF2C3A2F.toInt(), 0xFF35473A.toInt(), 0xFF3A2F4A.toInt(), 0xFF2F3E4A.toInt(), 0xFF4A3A2A.toInt())),
+        RollTheme("sumi", "Sumi ink", "Brush, paper and a red seal",
+            0xFF0E0D0B.toInt(), 0xFFECE6DA.toInt(), 0xFF9C9384.toInt(), 0xFF6A6357.toInt(), 0xFFC8102E.toInt(), 0xFFECE6DA.toInt(),
+            grain = 0xFFECE6DA.toInt(), grainAmount = 0.9f, playhead = 0xFFC8102E.toInt(),
+            face = "sys:serif", bold = "f_dmserif.ttf", brand = "f_dmserif.ttf", radius = 1f, pattern = "paper",
+            skin = "sumi",
+            clips = intArrayOf(0xFFD9D2C4.toInt(), 0xFFECE6DA.toInt(), 0xFFB8B0A2.toInt(), 0xFFCFC7B8.toInt(), 0xFFC8102E.toInt(), 0xFF8A2A2A.toInt(), 0xFF6A6357.toInt())),
         RollTheme("brutalist", "Brutalist", "Paper, thick ink lines, hard shadows",
             0xFFF4F0E6.toInt(), 0xFF111111.toInt(), 0xFF4A4740.toInt(), 0xFF8A857A.toInt(), 0xFFFF4D1F.toInt(), 0xFF111111.toInt(),
             grain = 0xFF111111.toInt(), grainAmount = 0.6f, playhead = 0xFFFF5B3A.toInt(),
@@ -117,10 +122,19 @@ object Themes {
     /** The theme's UI typeface ([bold] for titles and labels), or null for the phone's own. */
     fun face(ctx: Context, bold: Boolean): android.graphics.Typeface? {
         val f = (if (bold) current.bold else current.face) ?: return null
-        return faces.getOrPut(f) {
-            try { android.graphics.Typeface.Builder(ctx.assets, "fonts/$f").apply { if (f == "ui_grotesk.ttf") setFontVariationSettings("'wght' ${if (bold) 700 else 450}") }.build() }
-            catch (e: Exception) { android.graphics.Typeface.DEFAULT }
-        }
+        return file(ctx, f, bold)
+    }
+    /** The wordmark font. */
+    fun brand(ctx: Context): android.graphics.Typeface? = (current.brand ?: current.bold)?.let { file(ctx, it, true) }
+
+    private val VARIABLE = setOf("ui_grotesk.ttf", "ui_orbitron.ttf", "ui_unbounded.ttf", "ui_inter.ttf", "ui_tiltneon.ttf")
+    private fun file(ctx: Context, f: String, bold: Boolean): android.graphics.Typeface = faces.getOrPut(f + bold) {
+        if (f == "sys:serif") return@getOrPut android.graphics.Typeface.create(android.graphics.Typeface.SERIF, if (bold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+        try {
+            android.graphics.Typeface.Builder(ctx.assets, "fonts/$f").apply {
+                if (f in VARIABLE) setFontVariationSettings("'wght' ${when { f == "ui_tiltneon.ttf" -> 400; bold -> if (f == "ui_unbounded.ttf") 600 else 700; else -> 450 }}")
+            }.build()
+        } catch (e: Exception) { android.graphics.Typeface.DEFAULT }
     }
 
     /** Puts a hard offset shadow (ink block) behind [v]'s background, for themes that have one. */
@@ -128,7 +142,7 @@ object Themes {
         val t = current; if (t.shadow <= 0f) return
         val d = v.resources.displayMetrics.density; val o = (t.shadow * d).toInt()
         val bg = v.background ?: return
-        val sh = android.graphics.drawable.GradientDrawable().apply { setColor(if (t.light) t.text else 0xFF000000.toInt()); cornerRadius = radius * t.radius }
+        val sh = android.graphics.drawable.GradientDrawable().apply { setColor(if (t.shadowColor != 0) t.shadowColor else if (t.light) t.text else 0xFF000000.toInt()); cornerRadius = radius * t.radius }
         v.background = android.graphics.drawable.LayerDrawable(arrayOf(sh, bg)).apply { setLayerInset(0, o, o, 0, 0); setLayerInset(1, 0, 0, o, o) }
         v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight + o, v.paddingBottom + o)
     }
