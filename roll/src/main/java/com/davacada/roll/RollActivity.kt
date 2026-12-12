@@ -93,6 +93,7 @@ class RollActivity : Activity() {
 
     /** Dark status-bar icons on the paper themes. */
     private fun applyBars() = try {
+        @Suppress("DEPRECATION") run { window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT }
         val both = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (Themes.current.light) both else 0, both)
     } catch (e: Exception) {}
@@ -421,9 +422,9 @@ class RollActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; setPadding(dp(18), 0, dp(14), dp(16))
                     addView(LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL
-                        addView(context.text(meta(last).uppercase(), 10.5f, Themes.alpha(C.TEXT, 0.8f), mono = true).apply { letterSpacing = 0.06f })
-                        addView(context.text(last.name, 21f, C.TEXT, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(3), 0, 0) })
-                        addView(context.text("Edited " + ago(last.updated), 12f, Themes.alpha(C.TEXT, 0.7f)).apply { setPadding(0, dp(2), 0, 0) })
+                        addView(context.text(meta(last).uppercase(), 10.5f, 0xCCEFE8DF.toInt(), mono = true).apply { letterSpacing = 0.06f })
+                        addView(context.text(last.name, 21f, 0xFFF4EEE6.toInt(), true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(3), 0, 0) })
+                        addView(context.text("Edited " + ago(last.updated), 12f, 0xB3EFE8DF.toInt()).apply { setPadding(0, dp(2), 0, 0) })
                     }, LinearLayout.LayoutParams(0, -2, 1f))
                     addView(LinearLayout(context).apply {
                         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(8), dp(14), dp(8)); background = pill(0xF2EFE8DF.toInt(), dpf(20f))
@@ -528,9 +529,9 @@ class RollActivity : Activity() {
         val box = FrameLayout(context).apply { clipToOutline = true; background = pill(C.SURF, dpf(14f)) }
         val img = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         box.addView(img, FrameLayout.LayoutParams(-1, -1))
-        box.addView(context.text(fmt(p.lengthMs), 10.5f, C.TEXT, mono = true).apply { setPadding(dp(6), dp(2), dp(6), dp(2)); background = pill(0x99000000.toInt(), dpf(6f)) },
+        box.addView(context.text(fmt(p.lengthMs), 10.5f, 0xFFF4EEE6.toInt(), mono = true).apply { setPadding(dp(6), dp(2), dp(6), dp(2)); background = pill(0x99000000.toInt(), dpf(6f)) },
             FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(8), dp(8)) })
-        if (p.aspect != "original") box.addView(context.text(p.aspect, 10f, Themes.alpha(C.TEXT, 0.8f), mono = true).apply { setPadding(dp(6), dp(2), dp(6), dp(2)); background = pill(0x66000000, dpf(6f)) },
+        if (p.aspect != "original") box.addView(context.text(p.aspect, 10f, 0xCCEFE8DF.toInt(), mono = true).apply { setPadding(dp(6), dp(2), dp(6), dp(2)); background = pill(0x66000000, dpf(6f)) },
             FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(dp(8), dp(8), 0, 0) })
         addView(box, LinearLayout.LayoutParams(-1, dp(124)))
         addView(LinearLayout(context).apply {
@@ -559,7 +560,7 @@ class RollActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; isClickable = true
             background = android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(
-                android.graphics.drawable.GradientDrawable().apply { setColor(0xFF0D0D0D.toInt()); cornerRadii = floatArrayOf(dpf(28f), dpf(28f), dpf(28f), dpf(28f), 0f, 0f, 0f, 0f) },
+                android.graphics.drawable.GradientDrawable().apply { setColor(C.SHEET); cornerRadii = floatArrayOf(dpf(28f), dpf(28f), dpf(28f), dpf(28f), 0f, 0f, 0f, 0f) },
                 android.graphics.drawable.GradientDrawable().apply { setColor(0); setStroke(dp(1), Themes.alpha(C.TEXT, 0x14 / 255f)); cornerRadii = floatArrayOf(dpf(28f), dpf(28f), dpf(28f), dpf(28f), 0f, 0f, 0f, 0f) }))
             setPadding(dp(20), dp(10), dp(20), insetBottom + dp(22))
             addView(View(context).apply { background = pill(Themes.alpha(C.TEXT, 0x40 / 255f), dpf(2f)) }, LinearLayout.LayoutParams(dp(38), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16) })
@@ -2848,7 +2849,7 @@ class RollActivity : Activity() {
             cards.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(14), dp(10), dp(14))
                 background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Themes.alpha(C.TEXT, 0x22 / 255f)),
-                    pill(if (on) 0x1FF2A541 else 0xFF101010.toInt(), dpf(18f), dp(if (on) 2 else 1), if (on) C.AMBER else Themes.alpha(C.TEXT, 0x14 / 255f)), pill(Color.WHITE, dpf(18f)))
+                    pill(if (on) Themes.alpha(C.AMBER, 0.12f) else C.SURF, dpf(18f), dp(if (on) 2 else 1), if (on) C.AMBER else Themes.alpha(C.TEXT, 0x14 / 255f)), pill(Color.WHITE, dpf(18f)))
                 addView(context.text(big, 20f, if (on) C.AMBER else C.TEXT, true, mono = true))
                 addView(context.text(sub.first, 13f, C.TEXT, true).apply { setPadding(0, dp(10), 0, 0) })
                 addView(context.text(sub.second, 11f, C.SUB))

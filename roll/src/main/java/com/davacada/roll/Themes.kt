@@ -48,7 +48,7 @@ object Themes {
             0xFF010A04.toInt(), 0xFFC6FFD6.toInt(), 0xFF5FAE79.toInt(), 0xFF3B724D.toInt(), 0xFF39FF7A.toInt(), 0xFF001A08.toInt(),
             grain = 0xFF39FF7A.toInt(), grainAmount = 1.2f, mono = true, playhead = 0xFFB6FF3B.toInt()),
         RollTheme("brutalist", "Brutalist", "Paper, thick ink lines, hard shadows",
-            0xFFF4F0E6.toInt(), 0xFF111111.toInt(), 0xFF4A4740.toInt(), 0xFF8A857A.toInt(), 0xFFFFE14A.toInt(), 0xFF111111.toInt(),
+            0xFFF4F0E6.toInt(), 0xFF111111.toInt(), 0xFF4A4740.toInt(), 0xFF8A857A.toInt(), 0xFFFF4D1F.toInt(), 0xFF111111.toInt(),
             grain = 0xFF111111.toInt(), grainAmount = 0.6f, playhead = 0xFFFF5B3A.toInt(),
             light = true, face = "ui_grotesk.ttf", bold = "f_archivo.ttf", caps = true, radius = 0f, border = 2f, shadow = 4f, pattern = "plain",
             clips = intArrayOf(0xFF3B5BFF.toInt(), 0xFF2A44D6.toInt(), 0xFF1FBF6A.toInt(), 0xFF16A35A.toInt(), 0xFFFF5B3A.toInt(), 0xFFFF8A3D.toInt(), 0xFFB45AFF.toInt())),
@@ -94,7 +94,8 @@ object Themes {
         C.SURF = mix(t.bg, t.text, 0.07f); C.BAR = mix(t.bg, t.text, 0.15f)
         C.PANEL = alpha(mix(t.bg, t.text, 0.03f), 0.95f)
         C.PLAYHEAD = t.playhead; C.MONO_ALL = t.mono
-        if (t.light) { C.SURF = mix(t.bg, t.text, 0.06f); C.BAR = mix(t.bg, t.text, 0.1f); C.PANEL = alpha(mix(t.bg, 0xFFFFFFFF.toInt(), 0.35f), 0.97f) }
+        C.SHEET = mix(t.bg, t.text, 0.05f)
+        if (t.light) { C.SURF = mix(t.bg, t.text, 0.06f); C.BAR = mix(t.bg, t.text, 0.1f); C.PANEL = alpha(mix(t.bg, 0xFFFFFFFF.toInt(), 0.35f), 0.97f); C.SHEET = mix(t.bg, 0xFFFFFFFF.toInt(), 0.45f) }
         faces.clear()
     }
 

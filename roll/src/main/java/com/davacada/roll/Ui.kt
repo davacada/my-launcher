@@ -39,6 +39,7 @@ object C {
     @JvmField var PLAYHEAD = 0xFFE5483B.toInt()
     @JvmField var MONO_ALL = false
     @JvmField var DENSITY = 3f
+    @JvmField var SHEET = 0xFF0D0D0D.toInt()
     const val LINE = 0x1FFFFFFF
     const val MONO = "monospace"
 }
@@ -79,8 +80,9 @@ fun ripple(mask: Drawable? = null) = RippleDrawable(ColorStateList.valueOf(Theme
 
 fun Context.text(s: CharSequence, sp: Float, color: Int = C.TEXT, bold: Boolean = false, mono: Boolean = false) = TextView(this).apply {
     val th = Themes.current
-    text = if (bold && th.caps) s.toString().uppercase() else s; setTextColor(color); setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * th.scale)
-    if (bold && th.caps) letterSpacing = 0.04f
+    val caps = bold && th.caps && sp >= 12f
+    text = if (caps) s.toString().uppercase() else s; setTextColor(color); setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * th.scale)
+    if (caps) letterSpacing = 0.04f
     val own = if (mono && th.face != "ui_vt323.ttf") null else Themes.face(this@text, bold)
     typeface = when { own != null -> own; mono || C.MONO_ALL -> Typeface.create(C.MONO, if (bold) Typeface.BOLD else Typeface.NORMAL); bold -> Typeface.create("sans-serif-medium", Typeface.BOLD); else -> Typeface.DEFAULT }
 }
