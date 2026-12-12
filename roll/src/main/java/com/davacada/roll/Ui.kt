@@ -38,7 +38,8 @@ object C {
     @JvmField var PANEL = 0xF20C0C0C.toInt()
     @JvmField var PLAYHEAD = 0xFFE5483B.toInt()
     @JvmField var MONO_ALL = false
-    const val LINE = 0x1FFFFFFF
+    @JvmField var DENSITY = 3f
+    const val LINE = Themes.alpha(C.TEXT, 0x1F / 255f)
     const val MONO = "monospace"
 }
 
@@ -54,20 +55,34 @@ fun Context.grain(): Drawable {
         val t = Themes.current
         when { v > 0.8f -> Themes.alpha(t.grain, ((5 + r.nextInt(9)) * t.grainAmount).coerceAtMost(60f) / 255f); else -> 0 }
     }
+    val t = Themes.current
+    if (t.pattern == "scan") for (y in 0 until n) if (y % 3 == 0) for (x in 0 until n) px[y * n + x] = 0x1A000000.toInt()
+    if (t.pattern == "dots") {
+        // halftone: a soft dot every 12 px, in the ink of the overprint
+        for (y in 0 until n) for (x in 0 until n) { val dx = (x % 12) - 6f; val dy = (y % 12) - 6f; if (dx * dx + dy * dy < 4.2f) px[y * n + x] = Themes.alpha(t.grain, 0.22f) }
+    }
+    if (t.pattern == "plain") for (i in px.indices) if (px[i] != 0) px[i] = Themes.alpha(t.grain, 0.03f)
     val bm = Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888).apply { density = resources.displayMetrics.densityDpi }
     val tile = BitmapDrawable(resources, bm).apply { setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT) }
     return LayerDrawable(arrayOf(GradientDrawable().apply { setColor(C.BG) }, tile))
 }
 
+/** A filled shape. Themes decide its corners (square for Brutalist) and whether it gets an ink outline. */
 fun pill(color: Int, radius: Float, stroke: Int = 0, strokeColor: Int = 0) = GradientDrawable().apply {
-    setColor(color); cornerRadius = radius; if (stroke > 0) setStroke(stroke, strokeColor)
+    val t = Themes.current
+    setColor(color); cornerRadius = radius * t.radius
+    if (stroke > 0) setStroke(stroke, if (t.border > 0 && strokeColor != 0) C.TEXT else strokeColor)
+    else if (t.border > 0 && Color.alpha(color) >= 0xC0 && color != Color.WHITE) setStroke((t.border * C.DENSITY).toInt().coerceAtLeast(1), C.TEXT)
 }
 
-fun ripple(mask: Drawable? = null) = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, mask)
+fun ripple(mask: Drawable? = null) = RippleDrawable(ColorStateList.valueOf(Themes.alpha(C.TEXT, 0.13f)), null, mask)
 
 fun Context.text(s: CharSequence, sp: Float, color: Int = C.TEXT, bold: Boolean = false, mono: Boolean = false) = TextView(this).apply {
-    text = s; setTextColor(color); setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-    typeface = when { mono || C.MONO_ALL -> Typeface.create(C.MONO, if (bold) Typeface.BOLD else Typeface.NORMAL); bold -> Typeface.create("sans-serif-medium", Typeface.BOLD); else -> Typeface.DEFAULT }
+    val th = Themes.current
+    text = if (bold && th.caps) s.toString().uppercase() else s; setTextColor(color); setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * th.scale)
+    if (bold && th.caps) letterSpacing = 0.04f
+    val own = if (mono && th.face != "ui_vt323.ttf") null else Themes.face(this@text, bold)
+    typeface = when { own != null -> own; mono || C.MONO_ALL -> Typeface.create(C.MONO, if (bold) Typeface.BOLD else Typeface.NORMAL); bold -> Typeface.create("sans-serif-medium", Typeface.BOLD); else -> Typeface.DEFAULT }
 }
 
 /** A borderless button: an icon with a small word under it (or just the icon). */
@@ -101,7 +116,7 @@ fun Context.slider(name: String, value: Float, min: Float, max: Float, onMove: (
     addView(SeekBar(context).apply {
         this.max = 1000; progress = (((value - min) / (max - min)) * 1000).toInt()
         progressTintList = ColorStateList.valueOf(C.AMBER); thumbTintList = ColorStateList.valueOf(Color.WHITE)
-        progressBackgroundTintList = ColorStateList.valueOf(0x30FFFFFF)
+        progressBackgroundTintList = ColorStateList.valueOf(Themes.alpha(C.TEXT, 0x30 / 255f))
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) { val v = min + (max - min) * p / 1000f; show(v); if (fromUser) onMove(v) }
             override fun onStartTrackingTouch(sb: SeekBar?) {}
@@ -124,12 +139,12 @@ fun fmt(ms: Long, tenths: Boolean = false): String {
 class LrSlider(ctx: Context, val name: String, var value: Float, private val min: Float, private val max: Float,
                private val gradient: IntArray?, private val format: (Float) -> String, private val onMove: (Float) -> Unit) : View(ctx) {
     private val d = resources.displayMetrics.density
-    private val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = C.TEXT; textSize = 13.5f * d }
+    private val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = C.TEXT; textSize = 13.5f * d * Themes.current.scale; Themes.face(ctx, false)?.let { typeface = it } }
     private val num = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = C.TEXT; textSize = 12.5f * d; typeface = Typeface.MONOSPACE; textAlign = android.graphics.Paint.Align.RIGHT }
-    private val track = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF; strokeWidth = 2.5f * d; strokeCap = android.graphics.Paint.Cap.ROUND }
+    private val track = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Themes.alpha(C.TEXT, 0.2f); strokeWidth = (if (Themes.current.border > 0) 4f else 2.5f) * d; strokeCap = android.graphics.Paint.Cap.ROUND }
     private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = C.AMBER; strokeWidth = 2.5f * d; strokeCap = android.graphics.Paint.Cap.ROUND }
-    private val knob = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; setShadowLayer(3f * d, 0f, 1f * d, 0x80000000.toInt()) }
-    private val zero = android.graphics.Paint().apply { color = 0x66FFFFFF }
+    private val knob = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = if (Themes.current.light) C.TEXT else Color.WHITE; setShadowLayer(3f * d, 0f, 1f * d, 0x80000000.toInt()) }
+    private val zero = android.graphics.Paint().apply { color = Themes.alpha(C.TEXT, 0.4f) }
     private val pad = 4f * d
     private var lastTap = 0L
 

@@ -11,6 +11,18 @@ class RollTheme(
     val grainAmount: Float = 1f,
     val mono: Boolean = false,              // every label in a typewriter face
     val playhead: Int = 0xFFE5483B.toInt(),
+    // ---- style, beyond colour
+    val light: Boolean = false,            // a light page (paper), dark ink
+    val face: String? = null,              // UI font (assets/fonts), regular
+    val bold: String? = null,              // UI font for titles and labels
+    val scale: Float = 1f,                 // text size (pixel fonts run small)
+    val caps: Boolean = false,             // titles and labels in capitals
+    val radius: Float = 1f,                // corner roundness: 0 = square
+    val border: Float = 0f,                // ink outline on filled shapes, dp
+    val shadow: Float = 0f,                // hard offset shadow under main buttons and cards, dp
+    val pattern: String = "grain",         // grain · scan (CRT lines) · dots (halftone) · plain
+    val clips: IntArray? = null,           // timeline colours: video, video strip, music, voice, title, caption, adjust
+    val tilt: Boolean = false,             // stickers: buttons sit slightly crooked
 )
 
 object Themes {
@@ -35,6 +47,26 @@ object Themes {
         RollTheme("terminal", "Terminal", "Green phosphor, typewriter type",
             0xFF010A04.toInt(), 0xFFC6FFD6.toInt(), 0xFF5FAE79.toInt(), 0xFF3B724D.toInt(), 0xFF39FF7A.toInt(), 0xFF001A08.toInt(),
             grain = 0xFF39FF7A.toInt(), grainAmount = 1.2f, mono = true, playhead = 0xFFB6FF3B.toInt()),
+        RollTheme("brutalist", "Brutalist", "Paper, thick ink lines, hard shadows",
+            0xFFF4F0E6.toInt(), 0xFF111111.toInt(), 0xFF4A4740.toInt(), 0xFF8A857A.toInt(), 0xFFFFE14A.toInt(), 0xFF111111.toInt(),
+            grain = 0xFF111111.toInt(), grainAmount = 0.6f, playhead = 0xFFFF5B3A.toInt(),
+            light = true, face = "ui_grotesk.ttf", bold = "f_archivo.ttf", caps = true, radius = 0f, border = 2f, shadow = 4f, pattern = "plain",
+            clips = intArrayOf(0xFF3B5BFF.toInt(), 0xFF2A44D6.toInt(), 0xFF1FBF6A.toInt(), 0xFF16A35A.toInt(), 0xFFFF5B3A.toInt(), 0xFFFF8A3D.toInt(), 0xFFB45AFF.toInt())),
+        RollTheme("vhs", "VHS deck", "A 90s tape deck, orange timecode",
+            0xFF16130F.toInt(), 0xFFFFC27A.toInt(), 0xFFB98C5A.toInt(), 0xFF7A6045.toInt(), 0xFFFF6A2B.toInt(), 0xFF16130F.toInt(),
+            grain = 0xFFFFB347.toInt(), grainAmount = 1f, playhead = 0xFFFF4A3A.toInt(),
+            face = "ui_vt323.ttf", bold = "ui_vt323.ttf", scale = 1.3f, caps = true, radius = 0.45f, shadow = 3f, pattern = "scan",
+            clips = intArrayOf(0xFFE9DFC8.toInt(), 0xFFD8CBAE.toInt(), 0xFFCFC2A3.toInt(), 0xFFC2B48F.toInt(), 0xFFFF6A2B.toInt(), 0xFFFFB347.toInt(), 0xFFFF4A3A.toInt())),
+        RollTheme("riso", "Riso zine", "Pink and blue overprint, stickers",
+            0xFFFBF3EA.toInt(), 0xFF1D3FBF.toInt(), 0xFF5A6BB8.toInt(), 0xFF9AA2CF.toInt(), 0xFFFF4F9A.toInt(), 0xFFFBF3EA.toInt(),
+            grain = 0xFFFF4F9A.toInt(), grainAmount = 1f, playhead = 0xFFFF4F9A.toInt(),
+            light = true, face = "ui_grotesk.ttf", bold = "ui_grotesk.ttf", radius = 0.35f, pattern = "dots", tilt = true,
+            clips = intArrayOf(0xFF1D3FBF.toInt(), 0xFF3A5BE0.toInt(), 0xFFFFCF3A.toInt(), 0xFFFFB02E.toInt(), 0xFFFF4F9A.toInt(), 0xFFFF7EB6.toInt(), 0xFF2FB8A6.toInt())),
+        RollTheme("bauhaus", "Bauhaus", "Swiss grid, primary blocks, big numbers",
+            0xFFEFE9DD.toInt(), 0xFF141414.toInt(), 0xFF55514A.toInt(), 0xFF8E887C.toInt(), 0xFFE2342B.toInt(), 0xFFEFE9DD.toInt(),
+            grain = 0xFF141414.toInt(), grainAmount = 0.4f, playhead = 0xFFE2342B.toInt(),
+            light = true, face = "ui_grotesk.ttf", bold = "f_dmserif.ttf", radius = 0f, pattern = "plain",
+            clips = intArrayOf(0xFF141414.toInt(), 0xFF2B2B2B.toInt(), 0xFF2846C7.toInt(), 0xFF1F37A0.toInt(), 0xFFE2342B.toInt(), 0xFFF3C623.toInt(), 0xFFF3C623.toInt())),
         RollTheme("noir", "Noir", "Black and white, nothing else",
             0xFF080808.toInt(), 0xFFF2F2F2.toInt(), 0xFF8E8E8E.toInt(), 0xFF5E5E5E.toInt(), 0xFFFFFFFF.toInt(), 0xFF0A0A0A.toInt(),
             grainAmount = 1.5f, playhead = 0xFFFFFFFF.toInt()),
@@ -62,6 +94,28 @@ object Themes {
         C.SURF = mix(t.bg, t.text, 0.07f); C.BAR = mix(t.bg, t.text, 0.15f)
         C.PANEL = alpha(mix(t.bg, t.text, 0.03f), 0.95f)
         C.PLAYHEAD = t.playhead; C.MONO_ALL = t.mono
+        if (t.light) { C.SURF = mix(t.bg, t.text, 0.06f); C.BAR = mix(t.bg, t.text, 0.1f); C.PANEL = alpha(mix(t.bg, 0xFFFFFFFF.toInt(), 0.35f), 0.97f) }
+        faces.clear()
+    }
+
+    private val faces = HashMap<String, android.graphics.Typeface>()
+    /** The theme's UI typeface ([bold] for titles and labels), or null for the phone's own. */
+    fun face(ctx: Context, bold: Boolean): android.graphics.Typeface? {
+        val f = (if (bold) current.bold else current.face) ?: return null
+        return faces.getOrPut(f) {
+            try { android.graphics.Typeface.Builder(ctx.assets, "fonts/$f").apply { if (f == "ui_grotesk.ttf") setFontVariationSettings("'wght' ${if (bold) 700 else 450}") }.build() }
+            catch (e: Exception) { android.graphics.Typeface.DEFAULT }
+        }
+    }
+
+    /** Puts a hard offset shadow (ink block) behind [v]'s background, for themes that have one. */
+    fun lift(v: android.view.View, radius: Float) {
+        val t = current; if (t.shadow <= 0f) return
+        val d = v.resources.displayMetrics.density; val o = (t.shadow * d).toInt()
+        val bg = v.background ?: return
+        val sh = android.graphics.drawable.GradientDrawable().apply { setColor(if (t.light) t.text else 0xFF000000.toInt()); cornerRadius = radius * t.radius }
+        v.background = android.graphics.drawable.LayerDrawable(arrayOf(sh, bg)).apply { setLayerInset(0, o, o, 0, 0); setLayerInset(1, 0, 0, o, o) }
+        v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight + o, v.paddingBottom + o)
     }
 }
 
@@ -89,13 +143,21 @@ class ThemeSwatch(ctx: Context, private val t: RollTheme, private val on: Boolea
         val ty = h * 0.54f
         p.color = Themes.mix(t.bg, t.text, 0.12f); c.drawRect(0f, ty, w, h, p)
         p.color = Themes.mix(t.bg, t.text, 0.18f); c.drawRect(0f, ty, w, ty + 6 * d, p)
-        fun bar(x0: Float, x1: Float, y: Float, col: Int) { r.set(x0, y, x1, y + 9 * d); p.color = col; c.drawRoundRect(r, 2 * d, 2 * d, p) }
-        bar(w * 0.08f, w * 0.55f, ty + 11 * d, 0xFF5677AB.toInt()); bar(w * 0.58f, w * 0.92f, ty + 11 * d, 0xFF5677AB.toInt())
-        bar(w * 0.08f, w * 0.7f, ty + 23 * d, 0xFF2E6A47.toInt())
-        bar(w * 0.3f, w * 0.62f, ty + 35 * d, 0xFF7A56B5.toInt())
+        fun bar(x0: Float, x1: Float, y: Float, col: Int) {
+            r.set(x0, y, x1, y + 9 * d); p.color = col; c.drawRoundRect(r, 2 * d * t.radius, 2 * d * t.radius, p)
+            if (t.border > 0) { p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 1.2f * d; p.color = t.text; c.drawRoundRect(r, 0f, 0f, p); p.style = android.graphics.Paint.Style.FILL }
+        }
+        val cl = t.clips ?: intArrayOf(0xFF5677AB.toInt(), 0, 0xFF2E6A47.toInt(), 0, 0xFF7A56B5.toInt())
+        bar(w * 0.08f, w * 0.55f, ty + 11 * d, cl[0]); bar(w * 0.58f, w * 0.92f, ty + 11 * d, cl[0])
+        bar(w * 0.08f, w * 0.7f, ty + 23 * d, cl[2])
+        bar(w * 0.3f, w * 0.62f, ty + 35 * d, cl[4])
+        if (t.pattern == "scan") { p.color = 0x22000000; var y = 0f; while (y < h) { c.drawRect(0f, y, w, y + 1 * d, p); y += 3 * d } }
+        if (t.pattern == "dots") { p.color = Themes.alpha(t.grain, 0.3f); var y = 3 * d; while (y < ty) { var x = 3 * d; while (x < w) { c.drawCircle(x, y, 1.1f * d, p); x += 7 * d }; y += 7 * d } }
         p.color = t.playhead; c.drawRect(w * 0.42f, ty + 7 * d, w * 0.42f + 1.6f * d, h - 18 * d, p)
         // accent button
-        r.set(w * 0.08f, h - 15 * d, w * 0.92f, h - 6 * d); p.color = t.accent; c.drawRoundRect(r, 5 * d, 5 * d, p)
+        if (t.shadow > 0) { r.set(w * 0.08f + 2 * d, h - 13 * d, w * 0.92f + 2 * d, h - 4 * d); p.color = if (t.light) t.text else 0xFF000000.toInt(); c.drawRect(r, p) }
+        r.set(w * 0.08f, h - 15 * d, w * 0.92f, h - 6 * d); p.color = t.accent; c.drawRoundRect(r, 5 * d * t.radius, 5 * d * t.radius, p)
+        if (t.border > 0) { p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 1.2f * d; p.color = t.text; c.drawRect(r, p); p.style = android.graphics.Paint.Style.FILL }
         p.color = t.onAccent; r.set(w * 0.36f, h - 11.5f * d, w * 0.64f, h - 9.5f * d); c.drawRoundRect(r, 1 * d, 1 * d, p)
         c.restore()
         p.style = android.graphics.Paint.Style.STROKE

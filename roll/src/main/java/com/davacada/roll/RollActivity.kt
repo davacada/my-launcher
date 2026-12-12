@@ -72,7 +72,11 @@ class RollActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Projects(this)
+        C.DENSITY = resources.displayMetrics.density
         Themes.load(this)
+        // dark status-bar icons on the paper themes
+        window.insetsController?.setSystemBarsAppearance(if (Themes.current.light) (android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS) else 0,
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         window.setDecorFitsSystemWindows(false)
         root = FrameLayout(this).apply { background = grain() }
         screen = FrameLayout(this)
@@ -236,10 +240,14 @@ class RollActivity : Activity() {
                             "adjust-skin" to { closePanel(false); adjTab = "mix"; mixColor = 8; p.grade.skinHue = 0.42f; p.grade.skinSat = 0.22f; p.grade.skinLum = 0.06f; p.grade.skinUnify = 0.3f; applyGrade(); adjustPanel() },
                             "home" to { closePanel(true); store.save(p); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Anja promo")).apply { aspect = "16:9"; grade.look = "bleach" }); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Piel Tropico")).apply { grade.look = "none" }); releasePlayer(); project = null; home() },
                             "updates" to { updater.check(); updateSheet() },
-                        ) + Themes.ALL.map { t -> "theme-${t.id}" to {
+                        ) + Themes.ALL.filter { it.id in listOf("brutalist", "vhs", "riso", "bauhaus") }.flatMap { t -> listOf<Pair<String, () -> Unit>>(
+                            "theme-${t.id}" to {
                                 closeSheet(); updateSheetOpen = false; Themes.use(t); root.background = grain()
                                 releasePlayer(); timeline = null; open(p)
-                            } } + listOf(
+                            },
+                            "panel-${t.id}" to { adjTab = "light"; adjustPanel() },
+                            "home-${t.id}" to { closePanel(true); releasePlayer(); project = null; timeline = null; home(); updateSheet() },
+                        ) } + listOf(
                             "theme-sheet" to { Themes.use(Themes.ALL[0]); root.background = grain(); releasePlayer(); timeline = null; open(p); main.postDelayed({ updateSheet() }, 800) },
                             "aspect" to { closePanel(false); aspectMenu() },
                         ) + (if (intent?.getStringExtra("selftest") == "tour-land") listOf<Pair<String, () -> Unit>>(
@@ -335,11 +343,11 @@ class RollActivity : Activity() {
         col.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), dp(18), dp(14), dp(4))
             addView(ImageView(context).apply { setImageResource(R.drawable.ic_reel); setColorFilter(C.AMBER) }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(12) })
-            addView(context.text("ROLL", 17f, C.TEXT).apply { typeface = brand; letterSpacing = 0.32f }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(context.text("ROLL", 17f, C.TEXT).apply { typeface = Themes.face(context, true) ?: brand; letterSpacing = if (Themes.current.bold != null) 0.08f else 0.32f; if (Themes.current.bold != null) textSize = 22f * Themes.current.scale }, LinearLayout.LayoutParams(0, -2, 1f))
             val luts = store.lutDir.listFiles()?.size ?: 0
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(8), dp(14), dp(8))
-                background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), pill(0, dpf(18f), dp(1), 0x26FFFFFF), pill(Color.WHITE, dpf(18f)))
+                background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Themes.alpha(C.TEXT, 0x22 / 255f)), pill(0, dpf(18f), dp(1), Themes.alpha(C.TEXT, 0x26 / 255f)), pill(Color.WHITE, dpf(18f)))
                 addView(ImageView(context).apply { setImageResource(R.drawable.i_lut); setColorFilter(C.SUB) }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) })
                 addView(context.text(if (luts > 0) "LUTs · $luts" else "Add LUT", 12.5f, C.SUB, true))
                 setOnClickListener { pickLut() }
@@ -375,6 +383,7 @@ class RollActivity : Activity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(ImageView(context).apply { setImageResource(R.drawable.i_right); setColorFilter(C.ON) }, LinearLayout.LayoutParams(dp(20), dp(20)))
             setOnClickListener { newProject() }
+            Themes.lift(this, dpf(18f))
         }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(18), 0, dp(18), dp(28)) })
 
         if (all.isEmpty()) {
@@ -386,7 +395,7 @@ class RollActivity : Activity() {
                 col.addView(LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), dp(10), dp(22), dp(10))
                     addView(FrameLayout(context).apply {
-                        background = pill(C.SURF, dpf(12f), dp(1), 0x14FFFFFF)
+                        background = pill(C.SURF, dpf(12f), dp(1), Themes.alpha(C.TEXT, 0x14 / 255f))
                         addView(ImageView(context).apply { setImageResource(ic); setColorFilter(C.AMBER) }, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
                     }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(16) })
                     addView(LinearLayout(context).apply {
@@ -488,7 +497,7 @@ class RollActivity : Activity() {
     private fun sectionLabel(title: String, count: String?): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(22), 0, dp(22), dp(12))
         addView(context.text(title, 11f, C.SUB, true).apply { letterSpacing = 0.18f })
-        addView(View(context).apply { setBackgroundColor(0x1AFFFFFF) }, LinearLayout.LayoutParams(0, dp(1), 1f).apply { marginStart = dp(12); marginEnd = if (count != null) dp(10) else 0 })
+        addView(View(context).apply { setBackgroundColor(Themes.alpha(C.TEXT, 0x1A / 255f)) }, LinearLayout.LayoutParams(0, dp(1), 1f).apply { marginStart = dp(12); marginEnd = if (count != null) dp(10) else 0 })
         if (count != null) addView(context.text(count, 11f, C.FAINT, mono = true))
     }
 
@@ -547,9 +556,9 @@ class RollActivity : Activity() {
             orientation = LinearLayout.VERTICAL; isClickable = true
             background = android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(
                 android.graphics.drawable.GradientDrawable().apply { setColor(0xFF0D0D0D.toInt()); cornerRadii = floatArrayOf(dpf(28f), dpf(28f), dpf(28f), dpf(28f), 0f, 0f, 0f, 0f) },
-                android.graphics.drawable.GradientDrawable().apply { setColor(0); setStroke(dp(1), 0x14FFFFFF); cornerRadii = floatArrayOf(dpf(28f), dpf(28f), dpf(28f), dpf(28f), 0f, 0f, 0f, 0f) }))
+                android.graphics.drawable.GradientDrawable().apply { setColor(0); setStroke(dp(1), Themes.alpha(C.TEXT, 0x14 / 255f)); cornerRadii = floatArrayOf(dpf(28f), dpf(28f), dpf(28f), dpf(28f), 0f, 0f, 0f, 0f) }))
             setPadding(dp(20), dp(10), dp(20), insetBottom + dp(22))
-            addView(View(context).apply { background = pill(0x40FFFFFF, dpf(2f)) }, LinearLayout.LayoutParams(dp(38), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16) })
+            addView(View(context).apply { background = pill(Themes.alpha(C.TEXT, 0x40 / 255f), dpf(2f)) }, LinearLayout.LayoutParams(dp(38), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16) })
             addView(content)
         }
         card.setOnApplyWindowInsetsListener { v, ins ->
@@ -714,7 +723,7 @@ class RollActivity : Activity() {
             val w = if (rr >= 1f) box else box * rr; val h = if (rr >= 1f) box / rr else box
             r.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(6), dp(8), dp(6), dp(8)); background = ripple()
-                addView(FrameLayout(context).apply { addView(View(context).apply { background = pill(if (on) Themes.alpha(C.AMBER, 0.15f) else 0, dpf(5f), dp(2), if (on) C.AMBER else 0x80FFFFFF.toInt()) },
+                addView(FrameLayout(context).apply { addView(View(context).apply { background = pill(if (on) Themes.alpha(C.AMBER, 0.15f) else 0, dpf(5f), dp(2), if (on) C.AMBER else Themes.alpha(C.TEXT, 0x80 / 255f).toInt()) },
                     FrameLayout.LayoutParams(dp(w.toInt()), dp(h.toInt()), Gravity.CENTER)) }, LinearLayout.LayoutParams(dp(54), dp(54)))
                 addView(context.text(l, 12.5f, if (on) C.AMBER else C.TEXT, on).apply { setPadding(0, dp(8), 0, 0) })
                 setOnClickListener { snapshot(); p.aspect = k; store.save(p); previewBox.requestLayout(); applyGrade(); updateFrame(); closeSheet() }
@@ -882,7 +891,7 @@ class RollActivity : Activity() {
             val side = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(0xFF070707.toInt()) }
             val left = prefs().getBoolean("panelLeft", false)
             val grip = FrameLayout(this).apply {
-                addView(View(context).apply { background = pill(0x40FFFFFF, dpf(2f)) }, FrameLayout.LayoutParams(dp(4), dp(44), Gravity.CENTER))
+                addView(View(context).apply { background = pill(Themes.alpha(C.TEXT, 0x40 / 255f), dpf(2f)) }, FrameLayout.LayoutParams(dp(4), dp(44), Gravity.CENTER))
                 contentDescription = "Drag to move the panel to the other side"
                 var downX = 0f
                 setOnTouchListener { v, e ->
@@ -1454,7 +1463,7 @@ class RollActivity : Activity() {
             val on = c.trans == t.id
             strip.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                background = pill(if (on) Themes.alpha(C.AMBER, 0.15f) else C.SURF, dpf(14f), dp(if (on) 2 else 1), if (on) C.AMBER else 0x14FFFFFF)
+                background = pill(if (on) Themes.alpha(C.AMBER, 0.15f) else C.SURF, dpf(14f), dp(if (on) 2 else 1), if (on) C.AMBER else Themes.alpha(C.TEXT, 0x14 / 255f))
                 addView(ImageView(context).apply { setImageResource(transIcon(t.id)); setColorFilter(if (on) C.AMBER else C.TEXT) }, LinearLayout.LayoutParams(dp(26), dp(26)))
                 addView(context.text(t.name, 11.5f, if (on) C.AMBER else C.TEXT, true).apply { gravity = Gravity.CENTER; setPadding(dp(4), dp(8), dp(4), 0) })
                 setOnClickListener { c.trans = t.id; refreshDissolves(); again(); if (t.id != "none") main.postDelayed({ preview() }, 250) }
@@ -1576,7 +1585,7 @@ class RollActivity : Activity() {
                 val on = (sel or 0xFF000000.toInt()) == col0
                 r.addView(FrameLayout(this).apply {
                     setPadding(dp(5), dp(5), dp(5), dp(5)); background = ripple()
-                    addView(View(context).apply { background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(col0); setStroke(dp(if (on) 3 else 1), if (on) C.AMBER else 0x40FFFFFF) } },
+                    addView(View(context).apply { background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(col0); setStroke(dp(if (on) 3 else 1), if (on) C.AMBER else Themes.alpha(C.TEXT, 0x40 / 255f)) } },
                         FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
                     setOnClickListener { pick(col0); changed(); again() }
                 }, LinearLayout.LayoutParams(dp(40), dp(40)))
@@ -1602,7 +1611,7 @@ class RollActivity : Activity() {
                     val on = t.font == f.id
                     r.addView(LinearLayout(this).apply {
                         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                        background = pill(if (on) Themes.alpha(C.AMBER, 0.15f) else C.SURF, dpf(12f), dp(if (on) 2 else 1), if (on) C.AMBER else 0x14FFFFFF)
+                        background = pill(if (on) Themes.alpha(C.AMBER, 0.15f) else C.SURF, dpf(12f), dp(if (on) 2 else 1), if (on) C.AMBER else Themes.alpha(C.TEXT, 0x14 / 255f))
                         addView(TextView(context).apply { text = if (f.caps) "AA" else "Aa"; textSize = 24f; setTextColor(if (on) C.AMBER else C.TEXT); typeface = TextDraw.face(context, f.id); gravity = Gravity.CENTER })
                         addView(context.text(f.name, 10.5f, C.SUB).apply { gravity = Gravity.CENTER })
                         setOnClickListener { t.font = f.id; changed(); again() }
@@ -2014,7 +2023,7 @@ class RollActivity : Activity() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun big(icon: Int, label: String, color: Int, onClick: () -> Unit) = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), pill(0, dpf(16f), dp(1), (color and 0x00FFFFFF) or 0x66000000), pill(Color.WHITE, dpf(16f)))
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Themes.alpha(C.TEXT, 0x22 / 255f)), pill(0, dpf(16f), dp(1), (color and 0x00FFFFFF) or 0x66000000), pill(Color.WHITE, dpf(16f)))
             addView(ImageView(context).apply { setImageResource(icon); setColorFilter(color) }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(8) })
             addView(context.text(label, 14f, C.TEXT, true))
             setOnClickListener { onClick() }
@@ -2195,7 +2204,7 @@ class RollActivity : Activity() {
     /** A row that opens the effects, with a line saying what's on. */
     private fun fxButton(title: String, fx: SoundFx, open: () -> Unit): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(12), dp(12), dp(12))
-        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), pill(0x0DFFFFFF, dpf(14f), dp(1), 0x1AFFFFFF), pill(Color.WHITE, dpf(14f)))
+        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Themes.alpha(C.TEXT, 0x22 / 255f)), pill(0x0DFFFFFF, dpf(14f), dp(1), Themes.alpha(C.TEXT, 0x1A / 255f)), pill(Color.WHITE, dpf(14f)))
         addView(ImageView(context).apply { setImageResource(R.drawable.i_volume); setColorFilter(if (fx.on) C.AMBER else C.SUB) }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) })
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -2230,7 +2239,7 @@ class RollActivity : Activity() {
         val pr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), dp(4), dp(14), dp(6)) }
         SoundFx.PRESETS.forEach { (name, set) ->
             pr.addView(text(name, 12.5f, C.TEXT, true).apply {
-                setPadding(dp(12), dp(7), dp(12), dp(7)); background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), pill(0x14FFFFFF, dpf(16f)), pill(Color.WHITE, dpf(16f)))
+                setPadding(dp(12), dp(7), dp(12), dp(7)); background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Themes.alpha(C.TEXT, 0x22 / 255f)), pill(Themes.alpha(C.TEXT, 0x14 / 255f), dpf(16f)), pill(Color.WHITE, dpf(16f)))
                 setOnClickListener { set(fx); live(); again() }
             }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
         }
@@ -2325,7 +2334,7 @@ class RollActivity : Activity() {
         val status = text("", 12.5f, C.SUB).apply { setPadding(dp(2), dp(10), 0, 0) }
         s.addView(status)
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; visibility = View.GONE; progressTintList = android.content.res.ColorStateList.valueOf(C.AMBER); progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x22FFFFFF)
+            max = 100; visibility = View.GONE; progressTintList = android.content.res.ColorStateList.valueOf(C.AMBER); progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Themes.alpha(C.TEXT, 0x22 / 255f))
         }
         s.addView(bar, LinearLayout.LayoutParams(-1, dp(12)).apply { topMargin = dp(6) })
         val act = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
@@ -2374,7 +2383,7 @@ class RollActivity : Activity() {
         col.addView(headline(title, "This takes a moment"))
         val pct = text("0%", 13f, C.TEXT, mono = true)
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; progressTintList = android.content.res.ColorStateList.valueOf(C.AMBER); progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x22FFFFFF)
+            max = 100; progressTintList = android.content.res.ColorStateList.valueOf(C.AMBER); progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Themes.alpha(C.TEXT, 0x22 / 255f))
         }
         col.addView(pct); col.addView(bar, LinearLayout.LayoutParams(-1, dp(14)).apply { topMargin = dp(8) })
         sheet(col)
@@ -2676,7 +2685,7 @@ class RollActivity : Activity() {
                         val on = g.skinHue == k.hue && g.skinSat == k.sat && g.skinLum == k.lum && g.skinUnify == k.unify
                         row.addView(LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(6), dp(4), dp(6), dp(4)); background = ripple()
-                            addView(View(context).apply { background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(k.swatch); if (on) setStroke(dp(2), C.AMBER) else setStroke(dp(1), 0x33FFFFFF) } },
+                            addView(View(context).apply { background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(k.swatch); if (on) setStroke(dp(2), C.AMBER) else setStroke(dp(1), Themes.alpha(C.TEXT, 0x33 / 255f)) } },
                                 LinearLayout.LayoutParams(dp(34), dp(34)))
                             addView(context.text(k.name, 11f, if (on) C.AMBER else C.SUB, on).apply { setPadding(0, dp(4), 0, 0); maxLines = 1; gravity = Gravity.CENTER })
                             setOnClickListener { g.skinHue = k.hue; g.skinSat = k.sat; g.skinLum = k.lum; g.skinUnify = k.unify; applyGrade(); val keep = gradeBefore; panelOpen = false; adjustPanel(); gradeBefore = keep }
@@ -2834,8 +2843,8 @@ class RollActivity : Activity() {
             val on = exFormat == k
             cards.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(14), dp(10), dp(14))
-                background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF),
-                    pill(if (on) 0x1FF2A541 else 0xFF101010.toInt(), dpf(18f), dp(if (on) 2 else 1), if (on) C.AMBER else 0x14FFFFFF), pill(Color.WHITE, dpf(18f)))
+                background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Themes.alpha(C.TEXT, 0x22 / 255f)),
+                    pill(if (on) 0x1FF2A541 else 0xFF101010.toInt(), dpf(18f), dp(if (on) 2 else 1), if (on) C.AMBER else Themes.alpha(C.TEXT, 0x14 / 255f)), pill(Color.WHITE, dpf(18f)))
                 addView(context.text(big, 20f, if (on) C.AMBER else C.TEXT, true, mono = true))
                 addView(context.text(sub.first, 13f, C.TEXT, true).apply { setPadding(0, dp(10), 0, 0) })
                 addView(context.text(sub.second, 11f, C.SUB))
@@ -2911,7 +2920,7 @@ class RollActivity : Activity() {
                 if (progress >= 0) addView(context.text("$progress%", 12f, C.TEXT, mono = true))
             })
             if (progress >= 0) foot.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100; this.progress = progress; progressTintList = android.content.res.ColorStateList.valueOf(C.AMBER); progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x22FFFFFF)
+                max = 100; this.progress = progress; progressTintList = android.content.res.ColorStateList.valueOf(C.AMBER); progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Themes.alpha(C.TEXT, 0x22 / 255f))
             }, LinearLayout.LayoutParams(-1, dp(12)).apply { topMargin = dp(6); bottomMargin = dp(10) })
         }
         when {
