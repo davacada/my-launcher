@@ -74,9 +74,6 @@ class RollActivity : Activity() {
         store = Projects(this)
         C.DENSITY = resources.displayMetrics.density
         Themes.load(this)
-        // dark status-bar icons on the paper themes
-        window.insetsController?.setSystemBarsAppearance(if (Themes.current.light) (android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS) else 0,
-            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         window.setDecorFitsSystemWindows(false)
         root = FrameLayout(this).apply { background = grain() }
         screen = FrameLayout(this)
@@ -87,11 +84,18 @@ class RollActivity : Activity() {
             ins
         }
         setContentView(root)
+        applyBars()
         home()
         if (savedInstanceState == null) intent?.getStringExtra("selftest")?.let { selfTest() }
         if (savedInstanceState == null) intent?.let { receiveShare(it) }
         if (savedInstanceState == null && intent?.getStringExtra("selftest") == null) updater.check()
     }
+
+    /** Dark status-bar icons on the paper themes. */
+    private fun applyBars() = try {
+        val both = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (Themes.current.light) both else 0, both)
+    } catch (e: Exception) {}
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -242,7 +246,7 @@ class RollActivity : Activity() {
                             "updates" to { updater.check(); updateSheet() },
                         ) + Themes.ALL.filter { it.id in listOf("brutalist", "vhs", "riso", "bauhaus") }.flatMap { t -> listOf<Pair<String, () -> Unit>>(
                             "theme-${t.id}" to {
-                                closeSheet(); updateSheetOpen = false; Themes.use(t); root.background = grain()
+                                closeSheet(); updateSheetOpen = false; Themes.use(t); root.background = grain(); applyBars()
                                 releasePlayer(); timeline = null; open(p)
                             },
                             "panel-${t.id}" to { adjTab = "light"; adjustPanel() },
