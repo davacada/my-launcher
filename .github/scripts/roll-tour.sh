@@ -3,6 +3,8 @@ adb install -r roll/build/outputs/apk/debug/roll-debug.apk
 adb push a.mp4 b.mp4 c.jpg /data/local/tmp/
 adb shell run-as com.davacada.roll mkdir -p files/selftest
 for f in a.mp4 b.mp4 c.jpg; do adb shell run-as com.davacada.roll cp /data/local/tmp/$f files/selftest/$f; done
+# warm-up: let the emulator finish its post-boot config changes (they restart activities) before the tour
+adb shell am start -n com.davacada.roll/.RollActivity >/dev/null; sleep 20; adb shell am force-stop com.davacada.roll; sleep 2
 adb logcat -c
 adb shell am start -n com.davacada.roll/.RollActivity --es selftest tour
 n=0
