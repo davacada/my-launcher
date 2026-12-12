@@ -39,7 +39,7 @@ object C {
     @JvmField var PLAYHEAD = 0xFFE5483B.toInt()
     @JvmField var MONO_ALL = false
     @JvmField var DENSITY = 3f
-    const val LINE = Themes.alpha(C.TEXT, 0x1F / 255f)
+    const val LINE = 0x1FFFFFFF
     const val MONO = "monospace"
 }
 
