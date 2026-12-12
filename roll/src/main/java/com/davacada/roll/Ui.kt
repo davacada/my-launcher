@@ -62,6 +62,18 @@ fun Context.grain(): Drawable {
         // halftone: a soft dot every 12 px, in the ink of the overprint
         for (y in 0 until n) for (x in 0 until n) { val dx = (x % 12) - 6f; val dy = (y % 12) - 6f; if (dx * dx + dy * dy < 4.2f) px[y * n + x] = Themes.alpha(t.grain, 0.22f) }
     }
+    if (t.pattern == "grid") for (y in 0 until n) for (x in 0 until n) {
+        // a fine grid every 32 px, brighter every 128
+        val major = x % 128 == 0 || y % 128 == 0
+        if (x % 32 == 0 || y % 32 == 0) px[y * n + x] = Themes.alpha(t.grain, if (major) 0.14f else 0.06f)
+    }
+    if (t.pattern == "weave") for (y in 0 until n) for (x in 0 until n) {
+        // carbon fibre: 2x2 twill of 8 px strands, each with a soft sheen across it
+        val cx = x / 8; val cy = y / 8
+        val along = if ((cx + cy) % 2 == 0) (x % 8) / 7f else (y % 8) / 7f
+        val sheen = 0.03f + 0.07f * (1f - kotlin.math.abs(along - 0.5f) * 2f)
+        px[y * n + x] = Themes.alpha(0xFFFFFFFF.toInt(), sheen)
+    }
     if (t.pattern == "plain") for (i in px.indices) if (px[i] != 0) px[i] = Themes.alpha(t.grain, 0.03f)
     val bm = Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888).apply { density = resources.displayMetrics.densityDpi }
     val tile = BitmapDrawable(resources, bm).apply { setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT) }

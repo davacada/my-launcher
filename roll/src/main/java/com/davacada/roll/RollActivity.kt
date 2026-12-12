@@ -245,12 +245,11 @@ class RollActivity : Activity() {
                             "adjust-skin" to { closePanel(false); adjTab = "mix"; mixColor = 8; p.grade.skinHue = 0.42f; p.grade.skinSat = 0.22f; p.grade.skinLum = 0.06f; p.grade.skinUnify = 0.3f; applyGrade(); adjustPanel() },
                             "home" to { closePanel(true); store.save(p); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Anja promo")).apply { aspect = "16:9"; grade.look = "bleach" }); store.save(Project.from(p.json().put("id", java.util.UUID.randomUUID().toString()).put("name", "Piel Tropico")).apply { grade.look = "none" }); releasePlayer(); project = null; home() },
                             "updates" to { updater.check(); updateSheet() },
-                        ) + Themes.ALL.filter { it.id in listOf("brutalist", "vhs", "riso", "bauhaus") }.flatMap { t -> listOf<Pair<String, () -> Unit>>(
+                        ) + Themes.ALL.filter { it.id in listOf("obsidian", "ember", "velvet", "carbon", "synth", "abyss", "stealth") }.flatMap { t -> listOf<Pair<String, () -> Unit>>(
                             "theme-${t.id}" to {
                                 closeSheet(); updateSheetOpen = false; Themes.use(t); root.background = grain(); applyBars()
                                 releasePlayer(); timeline = null; open(p)
                             },
-                            "panel-${t.id}" to { adjTab = "light"; adjustPanel() },
                             "home-${t.id}" to { closePanel(true); releasePlayer(); project = null; timeline = null; home(); updateSheet() },
                         ) } + listOf(
                             "theme-sheet" to { Themes.use(Themes.ALL[0]); root.background = grain(); releasePlayer(); timeline = null; open(p); main.postDelayed({ updateSheet() }, 800) },
