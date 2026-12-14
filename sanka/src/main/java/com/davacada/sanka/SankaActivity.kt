@@ -109,7 +109,7 @@ class SankaActivity : Activity() {
         io.execute { ShareProvider.clean(this, 60 * 60_000L) } // old temporary share copies
         // test hook: the lock screen without a PIN (it can't open anything), optionally lit up
         val preview = intent?.getStringExtra("preview")
-        if (preview != null && preview.startsWith("lock")) { show(Screen.LOCK); lockView?.entered = if (preview == "lock-typed") 3 else 0
+        if (preview != null && preview.startsWith("lock")) { window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE); show(Screen.LOCK); lockView?.entered = if (preview == "lock-typed") 3 else 0
             if (preview == "lock-lit") main.postDelayed({ lockView?.let { lv -> lv.light { } } }, 1200) }
         else show(if (pin.isSet) Screen.LOCK else Screen.SETUP)
     }
