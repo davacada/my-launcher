@@ -1977,12 +1977,16 @@ class SankaActivity : Activity() {
                 main.postDelayed(this, 250)
             }
         }
+        hideBars = Runnable { if (player?.isPlaying == true) chrome.forEach { it.visibility = View.GONE } }
         fun setPlaying(on: Boolean) {
             val p = player ?: return
             if (on) p.start() else p.pause()
             playBtn.setImageResource(R.drawable.ic_play_fill)
             playBtn.visibility = if (on) View.GONE else View.VISIBLE
             smallBtn.setImageResource(if (on) R.drawable.ic_pause_fill else R.drawable.ic_play_fill)
+            // paused: the bars come back; playing: they step aside after a moment
+            main.removeCallbacks(hideBars)
+            if (on) main.postDelayed(hideBars, 1500) else chrome.forEach { it.visibility = View.VISIBLE }
         }
         playBtn.setOnClickListener { player?.let { setPlaying(!it.isPlaying) } }
         smallBtn.setOnClickListener { player?.let { setPlaying(!it.isPlaying) } }
@@ -1996,8 +2000,8 @@ class SankaActivity : Activity() {
         })
         val gestures = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: android.view.MotionEvent) = true
-            override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean { toggleChrome(); return true }
-            override fun onDoubleTap(e: android.view.MotionEvent): Boolean { player?.let { setPlaying(!it.isPlaying) }; return true }
+            // one tap: pause or play
+            override fun onSingleTapUp(e: android.view.MotionEvent): Boolean { player?.let { setPlaying(!it.isPlaying) }; return true }
             override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
                 val dx = if (e1 != null) e2.x - e1.x else 0f; val dy = if (e1 != null) e2.y - e1.y else 0f
                 // sideways: the next or previous photo/video (a quick flick or a long enough drag)
@@ -2038,7 +2042,10 @@ class SankaActivity : Activity() {
         return frame
     }
 
+    private var hideBars = Runnable { }
+
     private fun releasePlayer() {
+        main.removeCallbacks(hideBars)
         player?.let { try { it.release() } catch (e: Exception) { } }
         player = null
         playerSource?.let { try { it.close() } catch (e: Exception) { } }
