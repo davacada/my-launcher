@@ -123,7 +123,7 @@ class CircuitLock(ctx: Context) : View(ctx) {
         for ((i, path) in rings.withIndex()) {
             // plain ridges fade out towards the edges
             ridge.color = if (red > 0f) blend(INK, 0xFFFF4A4A.toInt(), red) else INK
-            val base = (42 - i * 0.8f).coerceIn(12f, 42f)
+            val base = (60 - i * 0.9f).coerceIn(20f, 60f)
             ridge.alpha = (base + red * 120).toInt().coerceAtMost(255)
             c.drawPath(path, ridge)
             // lit: from the centre out; at rest, the first two ridges breathe
