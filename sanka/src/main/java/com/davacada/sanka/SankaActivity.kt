@@ -107,7 +107,11 @@ class SankaActivity : Activity() {
         setContentView(root)
         takeShared(intent)
         io.execute { ShareProvider.clean(this, 60 * 60_000L) } // old temporary share copies
-        show(if (pin.isSet) Screen.LOCK else Screen.SETUP)
+        // test hook: the lock screen without a PIN (it can't open anything), optionally lit up
+        val preview = intent?.getStringExtra("preview")
+        if (preview != null && preview.startsWith("lock")) { show(Screen.LOCK); lockView?.entered = if (preview == "lock-typed") 3 else 0
+            if (preview == "lock-lit") main.postDelayed({ lockView?.let { lv -> lv.light { } } }, 1200) }
+        else show(if (pin.isSet) Screen.LOCK else Screen.SETUP)
     }
 
     // ------------------------------------------------------------------ shared in from other apps
@@ -243,7 +247,7 @@ class SankaActivity : Activity() {
         if (sheet != null) { closeSheet(); return }
         when (screen) {
             Screen.SETTINGS -> show(Screen.VAULT)
-            Screen.VIEWER -> { releasePlayer(); show(back()) }
+            Screen.VIEWER -> backFromViewer()
             Screen.ADD -> { picked.clear(); show(back()) }
             Screen.DUPES -> { dupesOpen = false; show(Screen.VAULT) }
             Screen.RESULT -> { resultOpen = false; selected.clear(); show(if (folderId != null && vault?.folders?.any { it.id == folderId } == true) Screen.FOLDER else Screen.VAULT) }
@@ -260,6 +264,24 @@ class SankaActivity : Activity() {
     private var resultOpen = false
 
     private fun back() = if (dupesOpen) Screen.DUPES else if (resultOpen) Screen.RESULT else if (folderId != null && vault?.folders?.any { it.id == folderId } == true) Screen.FOLDER else Screen.VAULT
+
+    /** Back from the viewer to the folder, scrolled to the photo or video you were looking at (not the top). */
+    private fun backFromViewer() {
+        val id = viewList.getOrNull(viewIndex)?.id
+        releasePlayer(); show(back())
+        val sv = scroll ?: return
+        if (id == null) return
+        sv.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                sv.viewTreeObserver.removeOnPreDrawListener(this)
+                val cell = liveCells[id] ?: return true
+                val r = android.graphics.Rect(); cell.getDrawingRect(r)
+                try { (sv.getChildAt(0) as? ViewGroup)?.offsetDescendantRectToMyCoords(cell, r) } catch (e: Exception) { return true }
+                sv.scrollTo(0, (r.centerY() - sv.height / 2).coerceAtLeast(0))
+                return true
+            }
+        })
+    }
 
     /** Redraws the current screen and keeps the scroll position (after selecting, moving, …). */
     private fun rerender() {
@@ -354,7 +376,7 @@ class SankaActivity : Activity() {
     private var lockView: CircuitLock? = null
     private var typed = ""
     private var checking = false
-    private val forget = Runnable { typed = "" } // a half-typed PIN is dropped after a pause
+    private val forget = Runnable { typed = ""; lockView?.entered = 0 } // a half-typed PIN is dropped after a pause
 
     private fun lockScreen(): View {
         val frame = FrameLayout(this)
@@ -377,7 +399,7 @@ class SankaActivity : Activity() {
         val now = SystemClock.elapsedRealtime()
         if (now < lockedUntil) { lv.wrong(); Toast.makeText(this, "Too many tries. Wait ${(lockedUntil - now) / 1000 + 1} s", Toast.LENGTH_SHORT).show(); return }
         if (checking || typed.length >= 8) return
-        typed += ch
+        typed += ch; lv.entered = typed.length
         main.removeCallbacks(forget); main.postDelayed(forget, 4000)
         val known = pin.length
         // With a known length we check once, at that length; otherwise every length from 4 to 8.
@@ -1901,7 +1923,7 @@ class SankaActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), insetTop + dp(6), dp(16), dp(10))
             background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
-            addView(iconButton(R.drawable.ic_back, "Back") { releasePlayer(); show(back()) }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(iconButton(R.drawable.ic_back, "Back") { backFromViewer() }, LinearLayout.LayoutParams(dp(44), dp(44)))
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(label(date, 15f, bold = true))
@@ -1930,12 +1952,16 @@ class SankaActivity : Activity() {
         val playBtn = ImageView(this).apply {
             setImageResource(R.drawable.ic_pause_fill); background = oval(0x66000000); setPadding(dp(18), dp(18), dp(18), dp(18))
         }
-        frame.addView(playBtn, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER)); chrome.add(playBtn)
+        // the big button shows only while paused: it disappears as soon as the video plays
+        playBtn.visibility = View.GONE
+        frame.addView(playBtn, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
         val time = label("0:00", 12f)
+        val smallBtn = ImageView(this).apply { setImageResource(R.drawable.ic_pause_fill); setPadding(dp(8), dp(8), dp(8), dp(8)); contentDescription = "Pause" }
         val seek = SeekBar(this).apply { max = 1000; progressTintList = android.content.res.ColorStateList.valueOf(ACCENT); thumbTintList = progressTintList }
         val seekRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), 0, dp(20), 0)
+            addView(smallBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
             addView(seek, LinearLayout.LayoutParams(0, -2, 1f)); addView(time)
         }
         frame.addView(seekRow, FrameLayout.LayoutParams(-1, dp(40), Gravity.BOTTOM).apply { bottomMargin = insetBottom + dp(88) })
@@ -1954,9 +1980,12 @@ class SankaActivity : Activity() {
         fun setPlaying(on: Boolean) {
             val p = player ?: return
             if (on) p.start() else p.pause()
-            playBtn.setImageResource(if (on) R.drawable.ic_pause_fill else R.drawable.ic_play_fill)
+            playBtn.setImageResource(R.drawable.ic_play_fill)
+            playBtn.visibility = if (on) View.GONE else View.VISIBLE
+            smallBtn.setImageResource(if (on) R.drawable.ic_pause_fill else R.drawable.ic_play_fill)
         }
         playBtn.setOnClickListener { player?.let { setPlaying(!it.isPlaying) } }
+        smallBtn.setOnClickListener { player?.let { setPlaying(!it.isPlaying) } }
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
                 val p = player ?: return
@@ -1968,11 +1997,16 @@ class SankaActivity : Activity() {
         val gestures = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: android.view.MotionEvent) = true
             override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean { toggleChrome(); return true }
+            override fun onDoubleTap(e: android.view.MotionEvent): Boolean { player?.let { setPlaying(!it.isPlaying) }; return true }
             override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
-                if (kotlin.math.abs(vx) > kotlin.math.abs(vy) * 1.5f && kotlin.math.abs(vx) > 600) swipe(if (vx < 0) 1 else -1)
+                val dx = if (e1 != null) e2.x - e1.x else 0f; val dy = if (e1 != null) e2.y - e1.y else 0f
+                // sideways: the next or previous photo/video (a quick flick or a long enough drag)
+                if (kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.3f && (kotlin.math.abs(vx) > 350 || kotlin.math.abs(dx) > dp(90))) swipe(if (dx < 0) 1 else -1)
                 return true
             }
         })
+        // the whole screen takes the swipe, not only the picture (the letterbox bands too)
+        frame.setOnTouchListener { _, e -> gestures.onTouchEvent(e) }
         surface.setOnTouchListener { _, e -> gestures.onTouchEvent(e) }
 
         surface.holder.addCallback(object : SurfaceHolder.Callback {
@@ -1990,7 +2024,7 @@ class SankaActivity : Activity() {
                         val s = minOf(fw / w, fh / hgt)
                         surface.layoutParams = FrameLayout.LayoutParams((w * s).toInt(), (hgt * s).toInt(), Gravity.CENTER)
                     }
-                    mp.setOnPreparedListener { it.start(); main.post(tick) }
+                    mp.setOnPreparedListener { it.start(); main.post(tick); playBtn.visibility = View.GONE; smallBtn.setImageResource(R.drawable.ic_pause_fill) }
                     mp.setOnErrorListener { _, _, _ -> Toast.makeText(this@SankaActivity, "This video can't be played here. Unhide it to open it in the gallery.", Toast.LENGTH_LONG).show(); true }
                     mp.prepareAsync()
                     player = mp; playerSource = src

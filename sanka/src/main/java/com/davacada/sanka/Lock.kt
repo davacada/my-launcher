@@ -23,21 +23,26 @@ import kotlin.math.hypot
 import kotlin.random.Random
 
 /**
- * The lock screen: matt black with grain, a point over the phone's fingerprint sensor, and ten dots (1 … 9, 0 from
- * top to bottom) at thumb height on the right, wired to the point like a circuit. Tapping a dot enters a digit;
- * when the fingerprint is recognised the circuit lights up from the point out to every dot.
+ * The lock screen, "Ridges": the whole screen is one giant fingerprint whose ridges run out from a point over the phone's
+ * sensor like map contours. Ten digits (1 … 9, 0) stand in a thin column on the right at thumb height. A recognised
+ * finger lights the ridges orange from the centre out; a wrong PIN flashes them red and shakes.
+ * (Kept the class name so the rest of the app doesn't change.)
  */
 class CircuitLock(ctx: Context) : View(ctx) {
     /** Where the point sits, as a share of the screen's width and height (lined up with the sensor in Settings). */
     var sensorX = 0.5f; var sensorY = 0.832f
     var numbers = true
     var adjusting = false
+    /** How many digits have been typed (shown as small ticks). */
+    var entered = 0; set(v) { field = v; invalidate() }
     var onDigit: ((Char) -> Unit)? = null
     var onPoint: (() -> Unit)? = null
     var onMoved: ((Float, Float) -> Unit)? = null
 
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
+    private val ORANGE = 0xFFFF5A36.toInt()
+    private val INK = 0xFFE9E2D6.toInt()
 
     private val grain: Paint = Paint().apply {
         val n = 160
@@ -45,94 +50,110 @@ class CircuitLock(ctx: Context) : View(ctx) {
         val r = Random(42)
         for (i in px.indices) {
             val v = r.nextFloat()
-            px[i] = if (v > 0.5f) Color.argb((22 + r.nextInt(30)), 255, 255, 255) else Color.argb(r.nextInt(40), 0, 0, 0)
+            px[i] = if (v > 0.5f) Color.argb((14 + r.nextInt(22)), 255, 255, 255) else Color.argb(r.nextInt(40), 0, 0, 0)
         }
         val b = Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888)
         shader = BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
     }
-    private val trace = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1.2f); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = 0x1FFFFFFF }
-    private val litTrace = Paint(trace).apply { strokeWidth = dp(1.6f) }
-    private val litGlow = Paint(trace).apply { strokeWidth = dp(5f); alpha = 50; maskFilter = BlurMaskFilter(dp(3f), BlurMaskFilter.Blur.NORMAL) }
+    private val ridge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1.1f); color = INK }
+    private val hot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1.5f); color = ORANGE }
+    private val hotGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(5f); color = ORANGE; maskFilter = BlurMaskFilter(dp(4f), BlurMaskFilter.Blur.NORMAL) }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = BlurMaskFilter(dp(8f), BlurMaskFilter.Blur.NORMAL) }
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(11.5f); color = 0x4DFFFFFF }
+    private val digitP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(15f); color = INK; typeface = android.graphics.Typeface.MONOSPACE; textAlign = Paint.Align.RIGHT }
+    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(11f); color = INK; typeface = android.graphics.Typeface.MONOSPACE; alpha = 110; letterSpacing = 0.1f }
     private val via = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    private val paths = Array(10) { Path() }
-    private val measures = arrayOfNulls<PathMeasure>(10)
-    private val part = Path()
+    private val rings = ArrayList<Path>()
     private val dotY = FloatArray(10)
     private var dotX = 0f; private var px = 0f; private var py = 0f
 
-    private var lit = 0f            // 0 = dark, 1 = every line lit
+    private var lit = 0f            // 0 = dark, 1 = every ridge lit
+    private var idle = 0f           // a slow breath on the first ridges
     private var pressed = -1; private var pressAlpha = 0f
     private var red = 0f            // wrong PIN / finger not recognised
     private var shake = 0f
+    private val breath = ValueAnimator.ofFloat(0f, 1f).setDuration(2600).apply {
+        repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.REVERSE
+        addUpdateListener { idle = it.animatedValue as Float; invalidate() }
+    }
 
     init { setLayerType(LAYER_TYPE_SOFTWARE, null) } // the blur glows need it
 
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); breath.start() }
+    override fun onDetachedFromWindow() { breath.cancel(); super.onDetachedFromWindow() }
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { layoutCircuit() }
 
+    /** Lays out the ridges around the point and the column of digits. */
     fun layoutCircuit() {
         if (width == 0) return
         px = width * sensorX; py = height * sensorY
-        dotX = width - dp(56f)
-        val gap = dp(34f)
-        val bottom = py - dp(24f)
+        dotX = width - dp(26f)
+        val gap = dp(38f)
+        val bottom = minOf(py + dp(30f), height - dp(40f))
         for (i in 0 until 10) dotY[i] = bottom - (9 - i) * gap
-        val left = px + dp(48f); val right = dotX - dp(14f)
-        val c = dp(5f)
-        for (i in 0 until 10) {
-            val ya = py - dp(36f) + i * dp(8.6f)
-            val xi = left + (right - left) * i / 9f
-            val yi = dotY[i]
-            paths[i].reset()
-            paths[i].moveTo(px, py)
-            paths[i].lineTo(px + dp(34f), ya)
-            paths[i].lineTo(xi - c, ya)
-            paths[i].lineTo(xi, ya - c)
-            paths[i].lineTo(xi, yi + c)
-            paths[i].lineTo(xi + c, yi)
-            paths[i].lineTo(dotX - dp(9f), yi)
-            measures[i] = PathMeasure(paths[i], false)
+        // the ridges: loops that widen and drift upward, with a little wobble so they read as a print
+        rings.clear()
+        val far = hypot(maxOf(px, width - px), maxOf(py, height - py)) * 1.25f
+        var k = 0
+        while (true) {
+            val r = dp(11f) + k * dp(9.5f)
+            if (r > far) break
+            val cy = py - k * dp(2.6f); val cx = px + k * dp(0.6f)
+            val path = Path()
+            val steps = 120
+            for (s in 0..steps) {
+                val a = s.toFloat() / steps * (2 * Math.PI).toFloat()
+                val w = 1f + 0.045f * kotlin.math.sin(3 * a + k * 0.7f) + 0.025f * kotlin.math.sin(7 * a + k * 1.3f)
+                val x = cx + kotlin.math.cos(a) * r * 0.74f * w
+                val y = cy + kotlin.math.sin(a) * r * 1.02f * w
+                if (s == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close(); rings.add(path); k++
         }
-        val g = LinearGradient(px, py, dotX, dotY[0], 0xFF7FE0FF.toInt(), 0xFFC9A2FF.toInt(), Shader.TileMode.CLAMP)
-        litTrace.shader = g; litGlow.shader = g
         invalidate()
     }
 
     override fun onDraw(c: Canvas) {
-        c.drawColor(0xFF050505.toInt())
+        c.drawColor(0xFF0B0B0B.toInt())
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), grain)
         c.save(); c.translate(shake, 0f)
-        for (i in 0 until 10) {
-            c.drawPath(paths[i], trace)
-            if (lit > 0f) {
-                val m = measures[i] ?: continue
-                part.reset(); m.getSegment(0f, m.length * lit, part, true)
-                c.drawPath(part, litGlow); c.drawPath(part, litTrace)
+        val n = rings.size.coerceAtLeast(1)
+        val reach = lit * n          // how many ridges are lit
+        for ((i, path) in rings.withIndex()) {
+            // plain ridges fade out towards the edges
+            ridge.alpha = (46 - i * 0.9f).toInt().coerceIn(14, 46)
+            if (red > 0f) ridge.color = blend(INK, 0xFFFF4A4A.toInt(), red) else ridge.color = INK
+            ridge.alpha = if (red > 0f) (ridge.alpha + red * 120).toInt().coerceAtMost(255) else ridge.alpha
+            c.drawPath(path, ridge)
+            // lit: from the centre out; at rest, the first two ridges breathe
+            val heat = when {
+                i < reach -> (1f - (reach - i) / n * 0.6f).coerceIn(0.25f, 1f)
+                lit == 0f && i == 0 -> 0.55f + 0.35f * idle
+                lit == 0f && i == 1 -> 0.18f + 0.2f * idle
+                else -> 0f
+            }
+            if (heat > 0f) {
+                hot.alpha = (heat * 230).toInt(); c.drawPath(path, hot)
+                if (i < reach && i < 6) { hotGlow.alpha = (heat * 90).toInt(); c.drawPath(path, hotGlow) }
             }
         }
-        val r = dp(5f)
-        for (i in 0 until 10) {
-            val reached = lit > 0f && (measures[i]?.let { lit >= 0.98f } ?: false)
+        // the point over the sensor
+        dot.color = when { red > 0f -> blend(ORANGE, 0xFFFF2020.toInt(), red); else -> ORANGE }
+        c.drawCircle(px, py, dp(if (lit > 0f) 7f else 5f), dot)
+        // the digits: a thin column on the right
+        if (numbers) for (i in 0 until 10) {
             val y = dotY[i]
-            var col = if (reached) 0xFFBFF3FF.toInt() else 0xCCFFFFFF.toInt()
-            var rad = r
-            if (i == pressed && pressAlpha > 0f) { col = blend(col, 0xFFC9A2FF.toInt(), pressAlpha); rad = r * (1f + 0.4f * pressAlpha) }
-            if (red > 0f) col = blend(col, 0xFFFF5A5A.toInt(), red)
-            glow.color = col; glow.alpha = if (reached || i == pressed) 150 else 50
-            c.drawCircle(dotX, y, rad * 2f, glow)
-            dot.color = col; c.drawCircle(dotX, y, rad, dot)
-            if (numbers) c.drawText(((i + 1) % 10).toString(), dotX + dp(16f), y + dp(4f), label)
-        }
-        // the point: plain, a touch brighter when the circuit lights
-        dot.color = when {
-            red > 0f -> blend(0xFFF1E6FF.toInt(), 0xFFFF5A5A.toInt(), red)
-            lit > 0f -> 0xFFFFFFFF.toInt()
-            else -> 0xFFF1E6FF.toInt()
-        }
-        c.drawCircle(px, py, dp(if (lit > 0f) 9f else 7f), dot)
+            var col = INK; var a = 190
+            if (i == pressed && pressAlpha > 0f) { col = blend(INK, ORANGE, pressAlpha); a = 255 }
+            if (lit >= 0.98f) col = ORANGE
+            if (red > 0f) col = blend(col, 0xFFFF4A4A.toInt(), red)
+            digitP.color = col; digitP.alpha = a
+            c.drawText(((i + 1) % 10).toString(), dotX, y + dp(5f), digitP)
+            if (i == pressed && pressAlpha > 0f) { hot.alpha = (pressAlpha * 255).toInt(); c.drawLine(dotX - dp(32f) * pressAlpha - dp(14f), y, dotX - dp(14f), y, hot) }
+        } else for (i in 0 until 10) { dot.color = INK; dot.alpha = 120; c.drawCircle(dotX - dp(4f), dotY[i], dp(2.5f), dot); dot.alpha = 255 }
+        // typed so far: small ticks above the column
+        val ty = dotY[0] - dp(30f)
+        for (k in 0 until entered) { dot.color = ORANGE; c.drawRect(dotX - dp(4f) - k * dp(9f), ty, dotX - k * dp(9f), ty + dp(2f), dot) }
         if (adjusting) {
             via.style = Paint.Style.STROKE; via.strokeWidth = dp(1.5f); via.color = 0x99FFFFFF.toInt()
             c.drawCircle(px, py, dp(28f), via)
@@ -145,7 +166,6 @@ class CircuitLock(ctx: Context) : View(ctx) {
         return ch(24) or ch(16) or ch(8) or ch(0)
     }
 
-    private var dragging = false
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (adjusting) {
             when (e.actionMasked) {
@@ -160,9 +180,9 @@ class CircuitLock(ctx: Context) : View(ctx) {
         if (e.actionMasked != MotionEvent.ACTION_DOWN) return true
         if (lit > 0f) return true
         if (hypot(e.x - px, e.y - py) < dp(36f)) { onPoint?.invoke(); return true }
-        if (abs(e.x - dotX) < dp(36f)) {
+        if (e.x > dotX - dp(48f)) {
             val i = (0 until 10).minByOrNull { abs(dotY[it] - e.y) } ?: return true
-            if (abs(dotY[i] - e.y) <= dp(17f)) {
+            if (abs(dotY[i] - e.y) <= dp(19f)) {
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 flash(i)
                 onDigit?.invoke(((i + 1) % 10).digitToChar())
@@ -175,24 +195,25 @@ class CircuitLock(ctx: Context) : View(ctx) {
     private fun flash(i: Int) {
         flashAnim?.cancel()
         pressed = i
-        flashAnim = ValueAnimator.ofFloat(1f, 0f).setDuration(320).apply {
+        flashAnim = ValueAnimator.ofFloat(1f, 0f).setDuration(360).apply {
             addUpdateListener { pressAlpha = it.animatedValue as Float; invalidate() }; start()
         }
     }
 
-    /** Recognised: light the circuit from the point out to every dot, then [done]. */
+    /** Recognised: the ridges light orange from the point outwards, then [done]. */
     fun light(done: () -> Unit) {
-        ValueAnimator.ofFloat(0f, 1f).setDuration(520).apply {
-            interpolator = DecelerateInterpolator(1.4f)
+        ValueAnimator.ofFloat(0f, 1f).setDuration(620).apply {
+            interpolator = DecelerateInterpolator(1.3f)
             addUpdateListener { lit = it.animatedValue as Float; invalidate() }
             start()
         }
-        postDelayed(done, 640)
+        postDelayed(done, 720)
     }
 
     /** Wrong PIN or finger: everything blinks red and shakes. */
     fun wrong() {
         performHapticFeedback(HapticFeedbackConstants.REJECT)
+        entered = 0
         ValueAnimator.ofFloat(0f, 1f).setDuration(420).apply {
             addUpdateListener {
                 val t = it.animatedValue as Float
