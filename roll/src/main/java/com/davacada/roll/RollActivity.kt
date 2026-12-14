@@ -896,7 +896,7 @@ class RollActivity : Activity() {
         col.addView(previewBox, LinearLayout.LayoutParams(-1, 0, 1f))
         // transport
         val tr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(6), dp(8), dp(2)) }
-        timeText = text("", 12f, C.TEXT, true, mono = true)
+        timeText = text("", 12f, C.TEXT, true, mono = true).apply { maxLines = 1; isSingleLine = true }
         tr.addView(timeText, LinearLayout.LayoutParams(0, -2, 1f))
         tr.addView(bare(R.drawable.i_undo, null, size = 20) { undoStep() })
         playBtn = ImageView(this).apply { setImageResource(R.drawable.i_play); setColorFilter(C.TEXT); setPadding(dp(10), dp(10), dp(10), dp(10)); background = ripple(); setOnClickListener { togglePlay() } }
