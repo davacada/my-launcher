@@ -50,6 +50,7 @@ class RollFrame(private val clips: List<Clip>, private val index: Int, private v
             }
             // V2 / V3 frames for this moment
             val layerU = Array(2) { floatArrayOf(1f, 0f, 1f, 0f) to floatArrayOf(0f, 0f, 0f, 0f) }
+            val layerX = Array(2) { FloatArray(12) }
             overlays?.let { ov ->
                 val t = clipStartMs + local
                 for (k in 0..1) {
@@ -67,11 +68,13 @@ class RollFrame(private val clips: List<Clip>, private val index: Int, private v
                     if (layerBmp[k] !== bm) { GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, layerTex[k]); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bm, 0); layerBmp[k] = bm }
                     val ps = o.poseAt(t - o.at)
                     layerU[k] = floatArrayOf(o.aspect, if (o.fit) 1f else 0f, ps.scale, (ps.rot * Math.PI / 180).toFloat()) to floatArrayOf(ps.ox, ps.oy, if (o.flip) 1f else 0f, ps.op)
+                    layerX[k] = o.layerExtra()
                 }
             }
             prog.use()
             for (k in 0..1) {
                 prog.setSamplerTexIdUniform("uL$k", if (layerTex[k] != 0) layerTex[k] else inputTexId, 2 + k)
+                prog.setFloatsUniform("uL${k}C", layerX[k].copyOfRange(0, 4)); prog.setFloatsUniform("uL${k}D", layerX[k].copyOfRange(4, 8)); prog.setFloatsUniform("uL${k}E", layerX[k].copyOfRange(8, 12))
                 prog.setFloatsUniform("uL${k}A", layerU[k].first); prog.setFloatsUniform("uL${k}B", if (layerTex[k] != 0) layerU[k].second else floatArrayOf(0f, 0f, 0f, 0f))
             }
             prog.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
@@ -107,20 +110,21 @@ uniform vec4 uA; uniform vec4 uB; uniform vec4 uC; uniform vec4 uP1; uniform vec
 uniform float uHide;
 uniform sampler2D uL0; uniform sampler2D uL1;
 uniform vec4 uL0A; uniform vec4 uL0B; uniform vec4 uL1A; uniform vec4 uL1B;
+uniform vec4 uL0C; uniform vec4 uL0D; uniform vec4 uL0E; uniform vec4 uL1C; uniform vec4 uL1D; uniform vec4 uL1E;
 varying vec2 vUv;
 #define SRC(t) texture2D(uTexSampler, t)
 #define PREV(t) texture2D(uPrev, vec2((t).x, 1.0 - (t).y))
 """ + Scene.BODY + """
-vec3 layer(vec3 c, vec2 uv, sampler2D s, vec4 A, vec4 B) {
+vec3 layer(vec3 c, vec2 uv, sampler2D s, vec4 A, vec4 B, vec4 M, vec4 K, vec4 KC) {
   if (B.w < 0.001) return c;
   vec2 t = mapUv(uv, A.x, uA.y, A.y, A.z, B.xy, A.w, B.z);
   if (!inside(t)) return c;
-  return mix(c, texture2D(s, vec2(t.x, 1.0 - t.y)).rgb, B.w);
+  return composite(c, texture2D(s, vec2(t.x, 1.0 - t.y)).rgb, t, B.w, M, K, KC);
 }
 void main() {
   vec3 c = uHide > 0.5 ? vec3(0.0) : frameColor(vUv);
-  c = layer(c, vUv, uL0, uL0A, uL0B);
-  c = layer(c, vUv, uL1, uL1A, uL1B);
+  c = layer(c, vUv, uL0, uL0A, uL0B, uL0C, uL0D, uL0E);
+  c = layer(c, vUv, uL1, uL1A, uL1B, uL1C, uL1D, uL1E);
   gl_FragColor = vec4(c, 1.0);
 }
 """

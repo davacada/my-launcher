@@ -72,7 +72,9 @@ object Scene {
         }
         val kb = if (c.kenBurns) 1f + 0.14f * (localMs.toFloat() / len).coerceIn(0f, 1f) else 1f
         val k = c.poseAt(localMs)
-        return Frame(srcAspect ?: c.aspect, outAspect, c.fit, bgCode(c), k.scale * kb, k.ox, k.oy, (k.rot * PI / 180).toFloat(), c.flip, tCode, amt, dir, prev)
+        // stabilised: shift against the shake, zoomed in a little so the edges never show
+        val st = c.stabAt(c.srcAt(localMs))
+        return Frame(srcAspect ?: c.aspect, outAspect, c.fit, bgCode(c), k.scale * kb * c.stabZoom, k.ox + st.first, k.oy + st.second, (k.rot * PI / 180).toFloat(), c.flip, tCode, amt, dir, prev)
     }
 
     /**
@@ -91,6 +93,38 @@ vec2 mapUv(vec2 uv, float srcA, float outA, float fit, float sc, vec2 off, float
   return p / (vec2(srcA, 1.0) * k) + 0.5;
 }
 bool inside(vec2 t) { return t.x >= 0.0 && t.x <= 1.0 && t.y >= 0.0 && t.y <= 1.0; }
+/* An overlay pixel [src] (at its own uv [t]) over [base]: mask M (type 1 rect · 2 circle, w, h, feather),
+   K (blend 0 normal 1 screen 2 multiply 3 overlay 4 add 5 lighten 6 darken, key on, similarity, smoothness),
+   KC (key colour rgb, mask inverted). */
+vec3 composite(vec3 base, vec3 src, vec2 t, float op, vec4 M, vec4 K, vec4 KC) {
+  float a = op;
+  if (M.x > 0.5) {
+    vec2 q = (t - 0.5) / max(vec2(M.y, M.z) * 0.5, vec2(0.001));
+    float d = M.x < 1.5 ? max(abs(q.x), abs(q.y)) : length(q);
+    float m = 1.0 - smoothstep(1.0 - max(M.w, 0.001) * 2.0, 1.0, d);
+    if (KC.w > 0.5) m = 1.0 - m;
+    a *= m;
+  }
+  if (K.y > 0.5) {
+    vec2 cs = vec2(-0.169 * src.r - 0.331 * src.g + 0.5 * src.b, 0.5 * src.r - 0.419 * src.g - 0.081 * src.b);
+    vec2 ck = vec2(-0.169 * KC.r - 0.331 * KC.g + 0.5 * KC.b, 0.5 * KC.r - 0.419 * KC.g - 0.081 * KC.b);
+    float dd = distance(cs, ck) * 2.0;
+    a *= smoothstep(K.z, K.z + max(K.w, 0.001), dd);
+    // take the green spill out of the edges
+    float spill = max(0.0, src.g - max(src.r, src.b));
+    src.g -= spill * (1.0 - smoothstep(K.z, K.z + K.w * 2.0 + 0.1, dd));
+  }
+  vec3 b = src;
+  if (K.x > 0.5) {
+    if (K.x < 1.5) b = 1.0 - (1.0 - base) * (1.0 - src);
+    else if (K.x < 2.5) b = base * src;
+    else if (K.x < 3.5) b = mix(2.0 * base * src, 1.0 - 2.0 * (1.0 - base) * (1.0 - src), step(0.5, base));
+    else if (K.x < 4.5) b = min(base + src, 1.0);
+    else if (K.x < 5.5) b = max(base, src);
+    else b = min(base, src);
+  }
+  return mix(base, b, clamp(a, 0.0, 1.0));
+}
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
 vec3 background(vec2 uv) {

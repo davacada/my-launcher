@@ -233,9 +233,15 @@ class RollActivity : Activity() {
                             "frame" to { framePanel(0) },
                             "keyframes" to { closePanel(false); seekTimeline(300); startKeyframes(p.clips[0]); seekTimeline(1800); p.clips[0].scale = 1.5f; p.clips[0].ox = 0.2f; p.clips[0].setKey(localOf(p.clips[0])); framePanel(0) },
                             "ramp" to { closePanel(false); p.clips[1].ramp = Clip.RAMPS[0].second.copyOf(); reloadPlayer(true); rampPanel(1) },
-                            "detach" to { closeClipPanel(true); p.clips[1].ramp = null; reloadPlayer(true); timeline?.selected = 2; seekTimeline(p.startOf(2) + 300); detachSound(2) },
+                            "detach" to { closeClipPanel(true); p.clips[1].ramp = null; reloadPlayer(true); timeline?.selected = 0; seekTimeline(300); detachSound(0) },
                             "export-panel" to { closePanel(true); openExport(); exFps = 60; exQuality = 3; renderExport() },
                             "export-close" to { closeExport() },
+                            "ov-add" to { seekTimeline(1200); placeOverlays(listOf(clip(vids.getOrElse(1) { vids[0] }).apply { endMs = 4000; fit = true; scale = 0.8f })); seekTimeline(2200) },
+                            "mask" to { p.overlays.firstOrNull()?.let { it.mask = "circle"; it.maskW = 0.6f; it.maskH = 0.6f; it.feather = 0.15f; maskPanel(it) } },
+                            "blend" to { closeClipPanel(true); p.overlays.firstOrNull()?.let { it.blend = "screen"; blendPanel(it) } },
+                            "key" to { closeClipPanel(true); p.overlays.firstOrNull()?.let { it.keyOn = true; it.keySim = 0.3f; keyPanel(it) } },
+                            "stab" to { closeClipPanel(true); timeline?.selected = 0; seekTimeline(500)
+                                work { val r = Stab.analyse(this, p.clips[0]) {}; main.post { log("stab samples ${r?.first?.size} max ${r?.first?.maxOrNull()}"); r?.let { p.clips[0].stab = it.first; p.clips[0].stabStep = it.second; p.clips[0].stabMode = "strong" }; stabPanel(0) } } },
                             "transition" to { closeClipPanel(false); transitionPanel(0) },
                             "text-style" to { closeClipPanel(false); seekTimeline(1500); textTab = "style"; textEditor(p.texts[0]) },
                             "text-font" to { val k = clipPanelBefore; textTab = "font"; textEditor(p.texts[0]); clipPanelBefore = k },
@@ -1043,7 +1049,13 @@ class RollActivity : Activity() {
         col.addView(headline("Transform", if (o != null) "V${o.track + 2} clip" else "Clip ${sel + 1}"))
         col.addView(action(R.drawable.i_aspect, "Frame", "Size, position, rotation, crop to the format") { closeSheet(); if (o != null) framePanelFor(o) else framePanel(sel) })
         col.addView(action(R.drawable.i_key, "Keyframes", if (c.keys.isNotEmpty()) "${c.keys.size} on this clip · zoom, move, turn over time" else "Zoom, move, turn${if (o != null) ", fade" else ""} over time") { closeSheet(); startKeyframes(c) })
+        if (o != null) {
+            col.addView(action(R.drawable.i_mask, "Mask", if (o.mask != "none") o.mask.replaceFirstChar { it.uppercase() } + if (o.maskInv) " · inverted" else "" else "Show part of it: a rectangle or a circle, soft edges") { closeSheet(); maskPanel(o) })
+            col.addView(action(R.drawable.i_layer, "Blend", Clip.BLENDS.firstOrNull { it.first == o.blend }?.second?.let { if (o.blend == "normal") "Screen, multiply, overlay …" else it } ?: "") { closeSheet(); blendPanel(o) })
+            col.addView(action(R.drawable.i_drop, "Green screen", if (o.keyOn) "On · tap to adjust" else "Make a green or blue background see-through") { closeSheet(); keyPanel(o) })
+        }
         if (o == null) {
+            col.addView(action(R.drawable.i_stab, "Stabilise", when (c.stabMode) { "gentle" -> "Gentle"; "strong" -> "Strong"; "locked" -> "Locked"; else -> "Smooth out shaky hands" }) { closeSheet(); stabPanel(sel) })
             col.addView(action(R.drawable.i_speed, "Speed", if (c.ramp != null) "Ramped" else if (c.speed != 1f) "${c.speed}×" else "Slow motion, fast forward") { closeSheet(); speedMenu(sel) })
             col.addView(action(R.drawable.i_ramp, "Speed ramp", if (c.ramp != null) "On · tap to change" else "Montage, Hero, Bullet … or draw your own") { closeSheet(); rampPanel(sel) })
             if (c.still.isEmpty()) col.addView(action(R.drawable.i_reverse, "Reverse", if (c.revOf != null) "Play it forwards again" else "Play it backwards") { closeSheet(); reverseClip(sel) })
@@ -1517,6 +1529,95 @@ class RollActivity : Activity() {
         framePanelFor(c)
     }
 
+    /** A small panel for a V2 / V3 clip: [build] adds the controls; changes show straight away. */
+    private fun overlayPanel(o: Clip, title: String, build: (LinearLayout, () -> Unit, () -> Unit) -> Unit) {
+        val p = project ?: return
+        if ((timeline?.time() ?: 0L) !in o.at until o.endAt) seekTimeline(o.at + minOf(400L, o.lengthMs / 2))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(text(title.uppercase() + " · V${o.track + 2}", 11f, C.SUB, true).apply { letterSpacing = 0.14f; setPadding(dp(18), dp(2), 0, dp(6)) })
+        val s = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), 0, dp(18), dp(6)) }
+        lateinit var again: () -> Unit
+        again = { val keep = clipPanelBefore; overlayPanel(o, title, build); clipPanelBefore = keep }
+        build(s, { reloadOverlaysQuiet(); updateFrame() }, again)
+        col.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(s) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(clipFooter("V${o.track + 2}"), LinearLayout.LayoutParams(-1, dp(46)))
+        openClipPanel(col); updateFrame()
+        store.save(p)
+    }
+    private fun reloadOverlaysQuiet() { syncOverlays(timeline?.time() ?: 0L) }
+
+    private fun maskPanel(o: Clip) = overlayPanel(o, "Mask") { s, changed, again ->
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(6)) }
+        listOf("none" to "None", "rect" to "Rectangle", "circle" to "Circle").forEach { (k, l) -> r.addView(word(l, o.mask == k, 14f) { o.mask = k; changed(); again() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(16) }) }
+        r.addView(word("Invert", o.maskInv, 14f) { o.maskInv = !o.maskInv; changed(); again() })
+        s.addView(r)
+        if (o.mask != "none") {
+            s.addView(LrSlider(this, "Width", o.maskW, 0.05f, 1.2f, null, { "${(it * 100).toInt()}%" }) { o.maskW = it; changed() })
+            s.addView(LrSlider(this, "Height", o.maskH, 0.05f, 1.2f, null, { "${(it * 100).toInt()}%" }) { o.maskH = it; changed() })
+            s.addView(LrSlider(this, "Soft edge", o.feather, 0f, 0.5f, null, { "${(it * 200).toInt()}%" }) { o.feather = it; changed() })
+        }
+    }
+
+    private fun blendPanel(o: Clip) = overlayPanel(o, "Blend") { s, changed, again ->
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        Clip.BLENDS.forEach { (k, l) -> r.addView(word(l, o.blend == k, 14f) { o.blend = k; changed(); again() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(16) }) }
+        s.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(r) })
+        s.addView(LrSlider(this, "Opacity", o.opacity, 0f, 1f, null, { "${(it * 100).toInt()}%" }) { o.opacity = it; changed() })
+        s.addView(text("Screen and Add brighten (light leaks, fire, sparks on black). Multiply darkens (textures, paper). Overlay adds contrast.", 11.5f, C.FAINT).apply { setPadding(dp(4), dp(6), 0, 0) })
+    }
+
+    private fun keyPanel(o: Clip) = overlayPanel(o, "Green screen") { s, changed, again ->
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(6)) }
+        r.addView(word(if (o.keyOn) "On" else "Off", o.keyOn, 14f) { o.keyOn = !o.keyOn; changed(); again() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(20) })
+        listOf(0xFF00FF00.toInt() to "Green", 0xFF0047FF.toInt() to "Blue").forEach { (col, l) ->
+            r.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(6), dp(10), dp(6)); background = ripple()
+                addView(View(context).apply { background = pill(col, dpf(8f), if (o.keyColor == col) dp(2) else 0, C.TEXT) }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(6) })
+                addView(context.text(l, 14f, if (o.keyColor == col) C.AMBER else C.TEXT))
+                setOnClickListener { o.keyColor = col; o.keyOn = true; changed(); again() }
+            })
+        }
+        s.addView(r)
+        if (o.keyOn) {
+            s.addView(LrSlider(this, "Strength", o.keySim, 0f, 0.8f, null, { "${(it * 125).toInt()}" }) { o.keySim = it; changed() })
+            s.addView(LrSlider(this, "Soft edge", o.keySmooth, 0f, 0.5f, null, { "${(it * 200).toInt()}" }) { o.keySmooth = it; changed() })
+            s.addView(text("Raise Strength until the background is gone; soften the edge if hair looks cut out.", 11.5f, C.FAINT).apply { setPadding(dp(4), dp(6), 0, 0) })
+        }
+    }
+
+    /** Stabilise clip [i]: measured once, then Gentle / Strong / Locked. */
+    private fun stabPanel(i: Int) {
+        val p = project ?: return
+        val c = p.clips.getOrNull(i) ?: return
+        if (c.still.isNotEmpty()) { toast("Photos don't shake"); return }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun again() { val keep = clipPanelBefore; stabPanel(i); clipPanelBefore = keep }
+        col.addView(text("STABILISE · CLIP ${i + 1}", 11f, C.SUB, true).apply { letterSpacing = 0.14f; setPadding(dp(18), dp(2), 0, dp(6)) })
+        val s = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), 0, dp(18), dp(6)) }
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val status = text(if (c.stab != null) "Shake measured · the picture is zoomed ${((c.stabZoom - 1) * 100).toInt()}% to hide the edges" else "Pick a strength: Roll measures the shake once (a few seconds)", 12f, C.SUB).apply { setPadding(dp(4), dp(10), 0, 0) }
+        listOf("off" to "Off", "gentle" to "Gentle", "strong" to "Strong", "locked" to "Locked").forEach { (k, l) ->
+            r.addView(word(l, c.stabMode == k, 15f) {
+                snapshot()
+                if (k == "off" || c.stab != null) { c.stabMode = k; store.save(p); updateFrame(); again(); return@word }
+                status.text = "Measuring the shake… 0%"
+                work {
+                    val res = Stab.analyse(this, c) { pc -> main.post { status.text = "Measuring the shake… $pc%" } }
+                    main.post {
+                        if (res == null) { status.text = "Couldn't read this clip's frames"; return@post }
+                        c.stab = res.first; c.stabStep = res.second; c.stabMode = k; store.save(p); updateFrame(); again()
+                        toast("Stabilised: play it to see")
+                    }
+                }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(18) })
+        }
+        s.addView(r); s.addView(status)
+        s.addView(text("Gentle keeps the camera's moves and takes out the jitter. Strong smooths more. Locked holds the frame still, like a tripod.", 11.5f, C.FAINT).apply { setPadding(dp(4), dp(8), 0, 0) })
+        col.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(s) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(clipFooter("Clip ${i + 1}"), LinearLayout.LayoutParams(-1, dp(46)))
+        openClipPanel(col)
+    }
+
     /** Speed ramp: ready-made curves, or drag your own (6 points, 0.1× … 10×). */
     private fun rampPanel(i: Int) {
         val p = project ?: return
@@ -1850,7 +1951,7 @@ class RollActivity : Activity() {
             if (p.vTracks.getOrNull(k)?.hide == true) continue
             val kb = if (o.kenBurns) 1f + 0.14f * ((t - o.at).toFloat() / o.lengthMs.coerceAtLeast(1)).coerceIn(0f, 1f) else 1f
             val ps = o.poseAt(t - o.at)
-            out[k] = floatArrayOf(o.aspect, if (o.fit) 1f else 0f, ps.scale * kb, (ps.rot * Math.PI / 180).toFloat(), ps.ox, ps.oy, if (o.flip) 1f else 0f, ps.op)
+            out[k] = floatArrayOf(o.aspect, if (o.fit) 1f else 0f, ps.scale * kb, (ps.rot * Math.PI / 180).toFloat(), ps.ox, ps.oy, if (o.flip) 1f else 0f, ps.op) + o.layerExtra()
         }
         glView.layers = out
     }

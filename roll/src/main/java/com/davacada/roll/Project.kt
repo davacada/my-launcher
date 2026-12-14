@@ -43,6 +43,38 @@ class Clip(
     val keys = ArrayList<Key>()
     /** A speed ramp: speeds at 6 evenly spaced points of the clip (null = one steady [speed]). */
     var ramp: FloatArray? = null
+    // V2 / V3 only: a mask, how it blends, and green screen
+    var mask = "none"; var maskW = 0.7f; var maskH = 0.7f; var feather = 0.08f; var maskInv = false
+    var blend = "normal"
+    var keyOn = false; var keyColor = 0xFF00FF00.toInt(); var keySim = 0.25f; var keySmooth = 0.1f
+    /** Mask, blend and key packed for the shaders (3 × vec4). */
+    fun layerExtra(): FloatArray = floatArrayOf(
+        when (mask) { "rect" -> 1f; "circle" -> 2f; else -> 0f }, maskW, maskH, feather,
+        BLENDS.indexOfFirst { it.first == blend }.coerceAtLeast(0).toFloat(), if (keyOn) 1f else 0f, keySim, keySmooth,
+        ((keyColor shr 16) and 255) / 255f, ((keyColor shr 8) and 255) / 255f, (keyColor and 255) / 255f, if (maskInv) 1f else 0f)
+
+    // stabilise: the shake measured (x, y in fractions of the picture per sample, [stabStep] ms of source apart) and how hard to smooth it
+    var stab: FloatArray? = null; var stabStep = 100L; var stabMode = "off"
+    val stabZoom get() = if (stab == null || stabMode == "off") 1f else when (stabMode) { "gentle" -> 1.06f; "strong" -> 1.12f; else -> 1.18f }
+    /** The correction (ox, oy) at source time [srcOff], for the chosen strength. */
+    fun stabAt(srcOff: Long): Pair<Float, Float> {
+        val d = stab ?: return 0f to 0f
+        if (stabMode == "off" || d.size < 4) return 0f to 0f
+        val n = d.size / 2
+        val f = (srcOff.toFloat() / stabStep).coerceIn(0f, n - 1f); val i = f.toInt().coerceAtMost(n - 2); val w = f - i
+        fun raw(k: Int, c: Int) = d[k * 2 + c]
+        fun at(c: Int) = raw(i, c) + (raw(i + 1, c) - raw(i, c)) * w
+        val win = when (stabMode) { "gentle" -> 500L; "strong" -> 1500L; else -> 0L }
+        fun smooth(c: Int): Float {
+            if (win == 0L) { var s2 = 0f; for (k in 0 until n) s2 += raw(k, c); return s2 / n }   // locked: hold the average spot
+            val r = (win / stabStep).toInt().coerceAtLeast(1); var sum = 0f; var cnt = 0
+            for (k in (i - r).coerceAtLeast(0)..(i + r).coerceAtMost(n - 1)) { sum += raw(k, c); cnt++ }
+            return sum / cnt
+        }
+        val m = (stabZoom - 1f) / 2f
+        return (smooth(0) - at(0)).coerceIn(-m, m) to -(smooth(1) - at(1)).coerceIn(-m, m)
+    }
+
     /** Its sound was moved to an A track (the item [detachedId]). */
     var detached = false; var detachedId = ""
 
@@ -103,7 +135,11 @@ class Clip(
         .put("sp", speed.toDouble()).put("v", volume.toDouble()).put("w", w).put("h", h).put("id", id)
         .put("fit", fit).put("bg", bg).put("sc", scale.toDouble()).put("ox", ox.toDouble()).put("oy", oy.toDouble()).put("rot", rot.toDouble())
         .put("fl", flip).put("kb", kenBurns).put("tr", trans).put("trm", transMs).put("still", still).put("at", at).put("trk", track).put("op", opacity.toDouble()).apply { revOf?.let { put("rev", it) } }
-        .apply { if (keys.isNotEmpty()) put("keys", JSONArray().apply { keys.forEach { put(it.json()) } }); ramp?.let { r -> put("ramp", JSONArray().apply { r.forEach { put(it.toDouble()) } }) }; if (detached) put("det", detachedId) }
+        .apply { if (keys.isNotEmpty()) put("keys", JSONArray().apply { keys.forEach { put(it.json()) } }); ramp?.let { r -> put("ramp", JSONArray().apply { r.forEach { put(it.toDouble()) } }) }; if (detached) put("det", detachedId)
+            if (mask != "none") { put("mk", mask); put("mw", maskW.toDouble()); put("mh", maskH.toDouble()); put("mf", feather.toDouble()); put("mi", maskInv) }
+            if (blend != "normal") put("bl", blend)
+            if (keyOn) { put("ky", keyColor); put("ks", keySim.toDouble()); put("ksm", keySmooth.toDouble()) }
+            stab?.let { d -> put("st", JSONArray().apply { d.forEach { put(it.toDouble()) } }); put("sts", stabStep); put("stm", stabMode) } }
 
     fun copy() = from(json().put("id", UUID.randomUUID().toString()))
     fun framingFrom(o: Clip) { fit = o.fit; bg = o.bg; scale = o.scale; ox = o.ox; oy = o.oy; rot = o.rot; flip = o.flip }
@@ -119,8 +155,13 @@ class Clip(
             o.optJSONArray("keys")?.let { a -> for (k in 0 until a.length()) keys.add(Key.from(a.getJSONObject(k))) }
             o.optJSONArray("ramp")?.let { a -> ramp = FloatArray(a.length()) { a.optDouble(it, 1.0).toFloat() } }
             if (o.has("det")) { detached = true; detachedId = o.optString("det") }
+            mask = o.optString("mk", "none"); maskW = o.optDouble("mw", 0.7).toFloat(); maskH = o.optDouble("mh", 0.7).toFloat(); feather = o.optDouble("mf", 0.08).toFloat(); maskInv = o.optBoolean("mi")
+            blend = o.optString("bl", "normal")
+            if (o.has("ky")) { keyOn = true; keyColor = o.optInt("ky"); keySim = o.optDouble("ks", 0.25).toFloat(); keySmooth = o.optDouble("ksm", 0.1).toFloat() }
+            o.optJSONArray("st")?.let { a -> stab = FloatArray(a.length()) { a.optDouble(it, 0.0).toFloat() }; stabStep = o.optLong("sts", 100); stabMode = o.optString("stm", "strong") }
         }
         const val STEPS = 24
+        val BLENDS = listOf("normal" to "Normal", "screen" to "Screen", "multiply" to "Multiply", "overlay" to "Overlay", "add" to "Add", "lighten" to "Lighten", "darken" to "Darken")
         /** Ready-made speed ramps (6 points each). */
         val RAMPS = listOf(
             "Montage" to floatArrayOf(2f, 2f, 0.5f, 0.5f, 2f, 2f),

@@ -240,6 +240,8 @@ class GlPreview(ctx: Context, private val lutDir: File) : GLSurfaceView(ctx), GL
             GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(prog, "uL${k}M"), 1, false, layerMat[k], 0)
             GLES30.glUniform4f(GLES30.glGetUniformLocation(prog, "uL${k}A"), v?.get(0) ?: 1f, v?.get(1) ?: 0f, v?.get(2) ?: 1f, v?.get(3) ?: 0f)
             GLES30.glUniform4f(GLES30.glGetUniformLocation(prog, "uL${k}B"), v?.get(4) ?: 0f, v?.get(5) ?: 0f, v?.get(6) ?: 0f, if (v == null) 0f else v[7])
+            for ((j, nm) in listOf("C", "D", "E").withIndex()) GLES30.glUniform4f(GLES30.glGetUniformLocation(prog, "uL$k$nm"),
+                v?.getOrNull(8 + j * 4) ?: 0f, v?.getOrNull(9 + j * 4) ?: 0f, v?.getOrNull(10 + j * 4) ?: 0f, v?.getOrNull(11 + j * 4) ?: 0f)
         }
         GLES30.glActiveTexture(GLES30.GL_TEXTURE3); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, prevTex)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "uPrev"), 3)
@@ -315,6 +317,7 @@ uniform samplerExternalOES uL0; uniform samplerExternalOES uL1;
 #endif
 uniform mat4 uL0M; uniform mat4 uL1M;
 uniform vec4 uL0A; uniform vec4 uL0B; uniform vec4 uL1A; uniform vec4 uL1B;
+uniform vec4 uL0C; uniform vec4 uL0D; uniform vec4 uL0E; uniform vec4 uL1C; uniform vec4 uL1D; uniform vec4 uL1E;
 in vec2 vUv;
 out vec4 outColor;
 #define SRC(t) texture(uTex, (uSt * vec4((t), 0.0, 1.0)).xy)
@@ -327,7 +330,7 @@ vec3 layer0(vec3 c, vec2 uv) {
   if (uL0B.w < 0.001) return c;
   vec2 t = mapUv(uv, uL0A.x, uA.y, uL0A.y, uL0A.z, uL0B.xy, uL0A.w, uL0B.z);
   if (!inside(t)) return c;
-  c = mix(c, texture(uL0, (uL0M * vec4(t, 0.0, 1.0)).xy).rgb, uL0B.w);
+  c = composite(c, texture(uL0, (uL0M * vec4(t, 0.0, 1.0)).xy).rgb, t, uL0B.w, uL0C, uL0D, uL0E);
 #endif
   return c;
 }
@@ -336,7 +339,7 @@ vec3 layer1(vec3 c, vec2 uv) {
   if (uL1B.w < 0.001) return c;
   vec2 t = mapUv(uv, uL1A.x, uA.y, uL1A.y, uL1A.z, uL1B.xy, uL1A.w, uL1B.z);
   if (!inside(t)) return c;
-  c = mix(c, texture(uL1, (uL1M * vec4(t, 0.0, 1.0)).xy).rgb, uL1B.w);
+  c = composite(c, texture(uL1, (uL1M * vec4(t, 0.0, 1.0)).xy).rgb, t, uL1B.w, uL1C, uL1D, uL1E);
 #endif
   return c;
 }
