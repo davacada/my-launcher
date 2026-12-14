@@ -2344,7 +2344,7 @@ class RollActivity : Activity() {
             val c = p.clips.getOrNull(sel)?.takeIf { it.still != "gap" } ?: return@run
             s.addView(LrSlider(this, "Clip ${sel + 1}", c.volume, 0f, 2f, null, { if (it == 0f) "Muted" else "${(it * 100).toInt()}%" }) { v -> c.volume = v; clipParams() })
         }
-                s.addView(LrSlider(this, "Sound of the clips", p.clips.firstOrNull()?.volume ?: 1f, 0f, 2f, null, { "${(it * 100).toInt()}%" }) { v -> p.clips.forEach { it.volume = v }; clipParams() })
+                s.addView(LrSlider(this, "Sound of the clips", p.clips.firstOrNull { !it.detached }?.volume ?: 1f, 0f, 2f, null, { "${(it * 100).toInt()}%" }) { v -> p.clips.forEach { if (!it.detached) it.volume = v }; clipParams() })
         s.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(4), 0, dp(2))
             addView(LinearLayout(context).apply {
