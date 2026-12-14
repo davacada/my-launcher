@@ -28,16 +28,29 @@ object Mux {
         val n = (p.lengthMs * rate / 1000).toInt()
         val acc = FloatArray(n * 2)
         var t = 0L
+        val xf = p.xfadeMs
         p.clips.forEachIndexed { i, c ->
             if (p.clipSound() && c.volume > 0f && c.still.isEmpty() && c.revOf == null) {
-                var pcm = Audio.decode(ctx, c.uri, c.startMs, (c.endMs - c.startMs))     // source time, speed 1
+                // crossfade: borrow a little sound from before the cut-in and after the cut-out (handles), if the source has it
+                val plain = c.ramp == null && c.speed == 1f
+                val prevSound = p.clips.getOrNull(i - 1)?.let { it.still.isEmpty() && it.volume > 0f } == true
+                val nextSound = p.clips.getOrNull(i + 1)?.let { it.still.isEmpty() && it.volume > 0f } == true
+                val pre = if (xf > 0 && plain && i > 0 && prevSound) minOf(xf / 2, c.startMs) else 0L
+                val post = if (xf > 0 && plain && i < p.clips.size - 1 && nextSound) minOf(xf / 2, maxOf(0, c.sourceMs - c.endMs)) else 0L
+                var pcm = Audio.decode(ctx, c.uri, c.startMs - pre, (c.endMs - c.startMs) + pre + post)     // source time, speed 1
                 if (c.ramp != null && pcm.isNotEmpty()) pcm = stretchRamp(pcm, c)
                 else if (c.speed != 1f && pcm.isNotEmpty()) pcm = stretch(pcm, c.speed)
-                val at = (t * rate / 1000).toInt()
-                val frames = minOf(pcm.size / 2, (c.lengthMs * rate / 1000).toInt())
+                val at = ((t - pre) * rate / 1000).toInt()
+                val frames = minOf(pcm.size / 2, ((c.lengthMs + pre + post) * rate / 1000).toInt())
+                val fin = (xf * rate / 1000).toInt().takeIf { xf > 0 && i > 0 && prevSound } ?: 0
+                val fout = (xf * rate / 1000).toInt().takeIf { xf > 0 && i < p.clips.size - 1 && nextSound } ?: 0
                 for (k in 0 until frames) {
-                    val o = at + k; if (o >= n) break
-                    acc[o * 2] += pcm[k * 2] / 32768f * c.volume; acc[o * 2 + 1] += pcm[k * 2 + 1] / 32768f * c.volume
+                    val o = at + k; if (o < 0) continue; if (o >= n) break
+                    // equal-power curves across the cut
+                    var g = c.volume
+                    if (fin > 0 && k < fin) g *= kotlin.math.sin((k.toFloat() / fin) * (Math.PI.toFloat() / 2))
+                    if (fout > 0 && frames - k < fout) g *= kotlin.math.sin(((frames - k).toFloat() / fout) * (Math.PI.toFloat() / 2))
+                    acc[o * 2] += pcm[k * 2] / 32768f * g; acc[o * 2 + 1] += pcm[k * 2 + 1] / 32768f * g
                 }
             }
             t += c.lengthMs

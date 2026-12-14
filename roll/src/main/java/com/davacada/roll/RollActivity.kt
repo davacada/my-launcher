@@ -233,6 +233,9 @@ class RollActivity : Activity() {
                             "frame" to { framePanel(0) },
                             "keyframes" to { closePanel(false); seekTimeline(300); startKeyframes(p.clips[0]); seekTimeline(1800); p.clips[0].scale = 1.5f; p.clips[0].ox = 0.2f; p.clips[0].setKey(localOf(p.clips[0])); framePanel(0) },
                             "ramp" to { closePanel(false); p.clips[1].ramp = Clip.RAMPS[0].second.copyOf(); reloadPlayer(true); rampPanel(1) },
+                            "detach" to { closeClipPanel(true); p.clips[1].ramp = null; reloadPlayer(true); timeline?.selected = 2; seekTimeline(p.startOf(2) + 300); detachSound(2) },
+                            "export-panel" to { closePanel(true); openExport(); exFps = 60; exQuality = 3; renderExport() },
+                            "export-close" to { closeExport() },
                             "transition" to { closeClipPanel(false); transitionPanel(0) },
                             "text-style" to { closeClipPanel(false); seekTimeline(1500); textTab = "style"; textEditor(p.texts[0]) },
                             "text-font" to { val k = clipPanelBefore; textTab = "font"; textEditor(p.texts[0]); clipPanelBefore = k },
@@ -275,6 +278,7 @@ class RollActivity : Activity() {
                         // a speed ramp and keyframes, to check the export follows them
                         p.clips.last().ramp = Clip.RAMPS[1].second.copyOf()
                         p.clips[0].apply { keys.clear(); keys.add(Key(0, 1f, 0f, 0f, 0f, 1f)); keys.add(Key(lengthMs, 1.6f, 0.2f, 0f, 10f, 1f)) }
+                        p.xfadeMs = 500
                         store.save(p); log("expected length ${p.lengthMs} ms")
                         log("export start (with music)"); openExport(); exFormat = "video"; exShort = 360; exFps = 25; startExport()
                         // then once more without the music, to compare
@@ -1152,6 +1156,13 @@ class RollActivity : Activity() {
             val pl = player ?: return
             if (!pl.isPlaying) return
             timeline?.setTime(timelineTime()); refreshTime(); updateFrame()
+            // crossfades: dip the clips' sound around each cut (the export blends them properly)
+            project?.let { p -> if (p.xfadeMs > 0 && p.clipSound()) p.clips.getOrNull(pl.currentMediaItemIndex)?.let { c ->
+                val local = c.localAt(pl.currentPosition); val half = p.xfadeMs / 2f; val i = pl.currentMediaItemIndex
+                var g = 1f
+                if (i > 0 && local < half) g = minOf(g, 0.5f + 0.5f * local / half)
+                if (i < p.clips.size - 1 && c.lengthMs - local < half) g = minOf(g, 0.5f + 0.5f * (c.lengthMs - local) / half)
+                pl.volume = c.volume * g } }
             // a speed ramp: follow it step by step
             project?.clips?.getOrNull(pl.currentMediaItemIndex)?.takeIf { it.ramp != null }?.let { c ->
                 val sp = c.speedAtSrc(pl.currentPosition); if (kotlin.math.abs(pl.playbackParameters.speed - sp) > 0.01f) pl.playbackParameters = PlaybackParameters(sp) }
@@ -2158,6 +2169,29 @@ class RollActivity : Activity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(context.word(if (p.mute) "Muted" else "Off", p.mute, 14f) { snapshot(); p.mute = !p.mute; store.save(p); clipParams(); audioPanel() })
         })
+        // crossfades at the cuts
+        s.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(8), 0, dp(2))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(context.text("Crossfade at cuts", 13.5f, C.TEXT)); addView(context.text("The clips' sound blends instead of jumping", 11.5f, C.FAINT))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        s.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, dp(6))
+            listOf(0L to "Off", 200L to "0.2 s", 500L to "0.5 s", 1000L to "1 s").forEach { (ms, l) ->
+                addView(context.word(l, p.xfadeMs == ms, 14f) { snapshot(); p.xfadeMs = ms; store.save(p); audioPanel() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(16) })
+            }
+        })
+        // detach: the selected clip's sound onto its own track, to slide it (J and L cuts)
+        run {
+            val sel = timeline?.selected ?: -1
+            val c = p.clips.getOrNull(sel)?.takeIf { it.still.isEmpty() && it.revOf == null } ?: return@run
+            s.addView(action(R.drawable.i_unlink, if (c.detached) "Sound of clip ${sel + 1} is detached" else "Detach sound of clip ${sel + 1}",
+                if (c.detached) "It's on an A track · tap to put it back on the clip" else "Its own bar on an A track: slide it for J and L cuts") {
+                if (c.detached) reattachSound(sel) else detachSound(sel)
+            })
+        }
         s.addView(fxButton("Clip sound effects", p.clipFx) { fxEditor(p.clipFx, "Clip sound (A1)") { store.save(p); audioPanel() } })
         s.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(8), 0, dp(4))
@@ -2185,6 +2219,31 @@ class RollActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, dp(46)))
         val b = bottom ?: return
         panelOpen = true; b.removeAllViews(); b.addView(col, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    /** Clip [i]'s sound becomes an item on an A track (same place, same length); the clip goes quiet. */
+    private fun detachSound(i: Int) {
+        val p = project ?: return
+        val c = p.clips[i]
+        if (c.speed != 1f || c.ramp != null) { toast("Set the clip back to 1× first: detached sound plays at normal speed"); return }
+        snapshot()
+        val at = p.startOf(i)
+        val free = p.aTracks.indices.firstOrNull { k -> p.audio.none { it.track == k && it.startMs < at + c.lengthMs && it.endMs > at } }
+            ?: run { p.aTracks.add(Track()); p.aTracks.size - 1 }
+        val a = AudioItem(c.uri, "Sound · clip ${i + 1}", "clip", at, c.startMs, c.lengthMs, c.sourceMs).apply { volume = c.volume; track = free }
+        p.audio.add(a); c.detached = true; c.detachedId = a.id; c.volume = 0f
+        store.save(p); clipParams(); bedKey = ""; refreshSoundtrack(); timeline?.invalidate(); audioPanel()
+        toast("Sound on A${free + 2}: drag it to start before or after the picture")
+    }
+
+    private fun reattachSound(i: Int) {
+        val p = project ?: return
+        val c = p.clips[i]
+        snapshot()
+        val a = p.audio.firstOrNull { it.id == c.detachedId }
+        c.volume = a?.volume ?: 1f; c.detached = false; c.detachedId = ""
+        if (a != null) p.audio.remove(a)
+        store.save(p); clipParams(); bedKey = ""; refreshSoundtrack(); timeline?.invalidate(); audioPanel()
     }
 
     private fun pickAudio() {
@@ -2940,7 +2999,7 @@ class RollActivity : Activity() {
         if (p.clips.isEmpty()) { toast("Add a clip first"); return }
         player?.pause()
         // the last export settings you used
-        prefs().let { pr -> exFormat = pr.getString("exFormat", exFormat) ?: exFormat; exShort = pr.getInt("exShort", exShort); exFps = pr.getInt("exFps", exFps); exQuality = pr.getInt("exQuality", exQuality)
+        prefs().let { pr -> exFormat = pr.getString("exFormat", exFormat) ?: exFormat; exShort = pr.getInt("exShort", exShort); exFps = pr.getInt("exFps", exFps); exQuality = pr.getInt("exQuality", exQuality); exHevc = pr.getBoolean("exHevc", exHevc)
             gifW = pr.getInt("gifW", gifW); gifFps = pr.getInt("gifFps", gifFps); gifSecs = pr.getInt("gifSecs", gifSecs); gifLoop = pr.getString("gifLoop", gifLoop) ?: gifLoop
             stSquare = pr.getBoolean("stSquare", stSquare); stFps = pr.getInt("stFps", stFps) }
         val v = FrameLayout(this).apply { background = grain(); isClickable = true }
@@ -3029,11 +3088,13 @@ class RollActivity : Activity() {
             else -> {
                 fun dims(sh: Int) = Render.size(p, sh).let { (a, b) -> "$a × $b" }
                 dial("Resolution", listOf("720p" to dims(720), "1080p" to dims(1080), "4K" to dims(2160)), listOf(720, 1080, 2160).indexOf(exShort)) { exShort = listOf(720, 1080, 2160)[it] }
-                dial("Frame rate", listOf(24 to "film", 25 to "PAL video", 30 to "phone video").map { (f, n) -> "$f fps" to n }, listOf(24, 25, 30).indexOf(exFps)) { exFps = listOf(24, 25, 30)[it] }
+                val rates = listOf(24, 25, 30, 50, 60)
+                dial("Frame rate", listOf("film", "PAL video", "phone video", "smooth PAL", "smooth · sport").mapIndexed { k, n -> "${rates[k]} fps" to n }, rates.indexOf(exFps)) { exFps = rates[it] }
+                if (hevcOk) dial("Codec", listOf("H.264" to "plays everywhere", "HEVC" to "half the size"), if (exHevc) 1 else 0) { exHevc = it == 1 }
                 val (w, h) = Render.size(p, exShort)
-                val mb = { q: Int -> val keep = exQuality; exQuality = q; val m = (videoBitrate(w, h) / 8f * p.lengthMs / 1000f / 1_000_000f).toInt(); exQuality = keep; "≈ $m MB" }
-                dial("Quality", listOf("Small" to mb(0), "Balanced" to mb(1), "Best" to mb(2)), exQuality) { exQuality = it }
-                chips = listOf("H.264", "%.1f Mb/s".format(videoBitrate(w, h) / 1_000_000f), if (p.mute) "no sound" else "with sound", "saves to Movies/Roll")
+                val mb = { q: Int -> val keep = exQuality; exQuality = q; val br = videoBitrate(w, h); exQuality = keep; "%.0f Mb/s · ≈ %d MB".format(br / 1_000_000f, (br / 8f * p.lengthMs / 1000f / 1_000_000f).toInt()) }
+                dial("Quality", listOf("Small" to mb(0), "Balanced" to mb(1), "Best" to mb(2), "Master" to mb(3)), exQuality) { exQuality = it }
+                chips = listOf(if (exHevc && hevcOk) "HEVC" else "H.264", "$exFps fps", "%.1f Mb/s".format(videoBitrate(w, h) / 1_000_000f), if (p.mute) "no sound" else "with sound", "saves to Movies/Roll")
             }
         }
         val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(20), 0, 0) }
@@ -3074,7 +3135,11 @@ class RollActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(-1, dp(56))
     }
 
-    private fun videoBitrate(w: Int, h: Int) = (w.toLong() * h * exFps * floatArrayOf(0.06f, 0.1f, 0.16f)[exQuality]).toInt().coerceIn(1_000_000, 80_000_000)
+    /** Bits per second for the picture: by size, frame rate and quality; HEVC needs about 60 % for the same look. */
+    private fun videoBitrate(w: Int, h: Int) = (w.toLong() * h * exFps * floatArrayOf(0.06f, 0.1f, 0.16f, 0.26f)[exQuality.coerceIn(0, 3)] * (if (exHevc && hevcOk) 0.6f else 1f)).toInt().coerceIn(1_000_000, 120_000_000)
+    private var exHevc = false
+    /** Can this phone encode HEVC? */
+    private val hevcOk by lazy { android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { it.isEncoder && it.supportedTypes.any { t -> t.equals(MimeTypes.VIDEO_H265, true) } } }
 
     private fun gifRange(p: Project): Pair<Long, Long> {
         val t0 = (timeline?.time() ?: 0L).coerceAtMost(maxOf(0, p.lengthMs - 500))
@@ -3089,7 +3154,7 @@ class RollActivity : Activity() {
     private fun startExport() {
         val p = project ?: return
         store.save(p)
-        prefs().edit().putString("exFormat", exFormat).putInt("exShort", exShort).putInt("exFps", exFps).putInt("exQuality", exQuality)
+        prefs().edit().putString("exFormat", exFormat).putInt("exShort", exShort).putInt("exFps", exFps).putInt("exQuality", exQuality).putBoolean("exHevc", exHevc)
             .putInt("gifW", gifW).putInt("gifFps", gifFps).putInt("gifSecs", gifSecs).putString("gifLoop", gifLoop).putBoolean("stSquare", stSquare).putInt("stFps", stFps).apply()
         if (exporting != null && exDissolve == null) return      // one export at a time
         if (exDissolve == null && p.clips.any { it.trans == "dissolve" }) {
@@ -3122,7 +3187,7 @@ class RollActivity : Activity() {
                         val pic = File(outDir(), "picture-$stamp.mp4")
                         val copy = Project.from(p.json())
                         exporting = Render.export(this, { lvl -> Render.composition(this, p, p.clips, w, h, exFps, false, store.lutDir, lvl, diss) },
-                            pic, MimeTypes.VIDEO_H264, videoBitrate(w, h), { pr -> renderExport("Exporting the picture…", pr * 85 / 100) }) { err, _ ->
+                            pic, if (exHevc && hevcOk) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264, videoBitrate(w, h), { pr -> renderExport("Exporting the picture…", pr * 85 / 100) }) { err, _ ->
                             if (err != null) { finished(err, null); return@export }
                             renderExport("Mixing the sound…", 86)
                             work {

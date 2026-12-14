@@ -43,6 +43,8 @@ class Clip(
     val keys = ArrayList<Key>()
     /** A speed ramp: speeds at 6 evenly spaced points of the clip (null = one steady [speed]). */
     var ramp: FloatArray? = null
+    /** Its sound was moved to an A track (the item [detachedId]). */
+    var detached = false; var detachedId = ""
 
     /** How long it lasts in the edit (after speed or the ramp). */
     val lengthMs get() = ramp?.let { r -> val span = (endMs - startMs).toDouble() / STEPS; stepSpeeds(r).sumOf { span / it }.toLong() } ?: ((endMs - startMs) / speed).toLong()
@@ -101,7 +103,7 @@ class Clip(
         .put("sp", speed.toDouble()).put("v", volume.toDouble()).put("w", w).put("h", h).put("id", id)
         .put("fit", fit).put("bg", bg).put("sc", scale.toDouble()).put("ox", ox.toDouble()).put("oy", oy.toDouble()).put("rot", rot.toDouble())
         .put("fl", flip).put("kb", kenBurns).put("tr", trans).put("trm", transMs).put("still", still).put("at", at).put("trk", track).put("op", opacity.toDouble()).apply { revOf?.let { put("rev", it) } }
-        .apply { if (keys.isNotEmpty()) put("keys", JSONArray().apply { keys.forEach { put(it.json()) } }); ramp?.let { r -> put("ramp", JSONArray().apply { r.forEach { put(it.toDouble()) } }) } }
+        .apply { if (keys.isNotEmpty()) put("keys", JSONArray().apply { keys.forEach { put(it.json()) } }); ramp?.let { r -> put("ramp", JSONArray().apply { r.forEach { put(it.toDouble()) } }) }; if (detached) put("det", detachedId) }
 
     fun copy() = from(json().put("id", UUID.randomUUID().toString()))
     fun framingFrom(o: Clip) { fit = o.fit; bg = o.bg; scale = o.scale; ox = o.ox; oy = o.oy; rot = o.rot; flip = o.flip }
@@ -116,6 +118,7 @@ class Clip(
             at = o.optLong("at"); track = o.optInt("trk"); opacity = o.optDouble("op", 1.0).toFloat()
             o.optJSONArray("keys")?.let { a -> for (k in 0 until a.length()) keys.add(Key.from(a.getJSONObject(k))) }
             o.optJSONArray("ramp")?.let { a -> ramp = FloatArray(a.length()) { a.optDouble(it, 1.0).toFloat() } }
+            if (o.has("det")) { detached = true; detachedId = o.optString("det") }
         }
         const val STEPS = 24
         /** Ready-made speed ramps (6 points each). */
@@ -221,6 +224,8 @@ class Project(val id: String = UUID.randomUUID().toString(), var name: String = 
     val texts = mutableListOf<TextItem>()
     val audio = mutableListOf<AudioItem>()
     var duck = true                // music dips under voiceovers
+    /** The clips' sound crossfades across each cut over this long (0 = straight cuts). */
+    var xfadeMs = 0L
     /** Effects on the clips' own sound (A1). */
     val clipFx = SoundFx()
     /** Export: bring the whole mix to an even, full loudness (about −14 LUFS) without clipping. */
@@ -288,7 +293,7 @@ class Project(val id: String = UUID.randomUUID().toString(), var name: String = 
     fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("created", created).put("updated", updated)
         .put("clips", JSONArray().apply { clips.forEach { put(it.json()) } }).put("grade", (baseGrade ?: grade).json()).put("aspect", aspect).put("mute", mute)
         .put("texts", JSONArray().apply { texts.forEach { put(it.json()) } })
-        .put("audio", JSONArray().apply { audio.forEach { put(it.json()) } }).put("duck", duck).put("cfx", clipFx.json()).put("norm", normalize)
+        .put("audio", JSONArray().apply { audio.forEach { put(it.json()) } }).put("duck", duck).put("cfx", clipFx.json()).put("norm", normalize).put("xf", xfadeMs)
         .put("tracks", JSONObject().put("vm", vMute).put("vs", vSolo).put("vl", vLock).put("vh", vHide).put("th", tHide).put("tl", tLock))
         .put("atracks", JSONArray().apply { aTracks.forEach { put(it.json()) } })
         .put("overlays", JSONArray().apply { overlays.forEach { put(it.json()) } }).put("vtracks", JSONArray().apply { vTracks.forEach { put(it.json()) } })
@@ -297,7 +302,7 @@ class Project(val id: String = UUID.randomUUID().toString(), var name: String = 
     /** Takes everything from [q] (undo / redo). */
     fun copyFrom(q: Project) {
         clips.clear(); clips.addAll(q.clips); grade = q.grade; aspect = q.aspect; mute = q.mute; name = q.name
-        texts.clear(); texts.addAll(q.texts); audio.clear(); audio.addAll(q.audio); duck = q.duck; clipFx.copyFrom(q.clipFx); normalize = q.normalize
+        texts.clear(); texts.addAll(q.texts); audio.clear(); audio.addAll(q.audio); duck = q.duck; clipFx.copyFrom(q.clipFx); normalize = q.normalize; xfadeMs = q.xfadeMs
         vMute = q.vMute; vSolo = q.vSolo; vLock = q.vLock; vHide = q.vHide; tHide = q.tHide; tLock = q.tLock
         aTracks.clear(); aTracks.addAll(q.aTracks.map { Track(it.mute, it.solo, it.lock) })
         adjusts.clear(); adjusts.addAll(q.adjusts)
@@ -311,7 +316,7 @@ class Project(val id: String = UUID.randomUUID().toString(), var name: String = 
             grade = Grade.from(o.optJSONObject("grade")); aspect = o.optString("aspect", "original"); mute = o.optBoolean("mute")
             o.optJSONArray("texts")?.let { a -> for (i in 0 until a.length()) texts.add(TextItem.from(a.getJSONObject(i))) }
             o.optJSONArray("audio")?.let { a -> for (i in 0 until a.length()) audio.add(AudioItem.from(a.getJSONObject(i))) }
-            duck = o.optBoolean("duck", true); clipFx.copyFrom(SoundFx.from(o.optJSONObject("cfx"))); normalize = o.optBoolean("norm", true)
+            duck = o.optBoolean("duck", true); clipFx.copyFrom(SoundFx.from(o.optJSONObject("cfx"))); normalize = o.optBoolean("norm", true); xfadeMs = o.optLong("xf", 0L)
             o.optJSONObject("tracks")?.let { t -> vMute = t.optBoolean("vm"); vSolo = t.optBoolean("vs"); vLock = t.optBoolean("vl"); vHide = t.optBoolean("vh"); tHide = false; tLock = false   // the T1 lane is gone; titles always show
                 aTracks[0] = Track(t.optBoolean("am"), t.optBoolean("as"), t.optBoolean("al")) }
             o.optJSONArray("atracks")?.let { a -> aTracks.clear(); for (i in 0 until a.length()) a.getJSONObject(i).let { aTracks.add(Track(it.optBoolean("m"), it.optBoolean("s"), it.optBoolean("l"))) }; if (aTracks.isEmpty()) aTracks.add(Track()) }

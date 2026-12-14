@@ -294,7 +294,7 @@ class Timeline(ctx: Context) : View(ctx) {
         for (it in p.audio) {
             val top = aTop(it.track)
             bar(c, x0 + it.startMs * pxPerMs, x0 + it.endMs * pxPerMs, top, aH, if (it.kind == "voice") voiceBg else audioBg,
-                (if (it.kind == "voice") "● " else "♪ ") + it.name, it.id == selectedText) { rr -> drawWave(c, it.uri, it.sourceMs, rr, it.inMs, 1f, it.volume) }
+                (when (it.kind) { "voice" -> "● "; "clip" -> "⇣ "; else -> "♪ " }) + it.name, it.id == selectedText) { rr -> drawWave(c, it.uri, it.sourceMs, rr, it.inMs, 1f, it.volume) }
         }
 
         // dim what you can't see or hear
@@ -427,9 +427,9 @@ class Timeline(ctx: Context) : View(ctx) {
     private fun drawClipSound(c: Canvas, clip: Clip, a: Float, b: Float) {
         if (clip.still == "gap") return
         r.set(a + dp(1f), a1Top + dp(1f), b - dp(1f), a1Top + aH - dp(1f))
-        if (clip.still.isNotEmpty() || clip.revOf != null) {
+        if (clip.still.isNotEmpty() || clip.revOf != null || clip.detached) {
             c.drawRoundRect(r, dp(3f), dp(3f), trackBg2)
-            c.save(); c.clipRect(r); c.drawText("no sound", r.left + dp(5f), r.top + dp(18f), hint); c.restore()
+            c.save(); c.clipRect(r); c.drawText(if (clip.detached) "sound detached ↓" else "no sound", r.left + dp(5f), r.top + dp(18f), hint); c.restore()
             return
         }
         body(c, r, audioBg.color, seedOf(r), dp(3f))
