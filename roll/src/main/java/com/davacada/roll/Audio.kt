@@ -244,3 +244,33 @@ class VoiceRecorder(private val out: File) {
     /** Stops and finishes the file (waits for it). */
     fun stop() { running = false; thread?.join(3000) }
 }
+
+/** Finds the beat of a piece of music: onsets from the loudness envelope, the tempo from how they repeat, then an even grid. */
+object Beats {
+    /** Beat times (ms into the item's sound, from [AudioItem.inMs]) for [lenMs] of [uri]. */
+    fun find(ctx: Context, uri: String, fromMs: Long, lenMs: Long): List<Long> {
+        val rate = 11025
+        val pcm = Audio.decode(ctx, uri, fromMs, lenMs, mono = true, rate = rate)
+        if (pcm.size < rate * 2) return emptyList()
+        val hop = 256; val n = pcm.size / hop
+        // energy per hop (log), then how much it jumps up = onset strength
+        val e = FloatArray(n) { k -> var s = 0.0; for (j in k * hop until minOf(pcm.size, (k + 1) * hop)) { val v = pcm[j] / 32768.0; s += v * v }; Math.log(1e-6 + s).toFloat() }
+        val on = FloatArray(n) { k -> if (k == 0) 0f else maxOf(0f, e[k] - e[k - 1]) }
+        val fps = rate.toFloat() / hop
+        // tempo: the lag (60–180 bpm) where the onset curve repeats best
+        var bestLag = 0; var best = -1.0
+        val minLag = (fps * 60 / 180).toInt(); val maxLag = (fps * 60 / 60).toInt()
+        for (lag in minLag..maxLag) {
+            var s = 0.0; for (k in lag until n) s += on[k] * on[k - lag]
+            val bpm = 60 * fps / lag; val w = Math.exp(-Math.pow(Math.log(bpm / 120.0) / 0.6, 2.0))   // gently prefer ~120 bpm
+            if (s * w > best) { best = s * w; bestLag = lag }
+        }
+        if (bestLag == 0) return emptyList()
+        // phase: the offset whose grid lands on the most onset strength
+        var bestPh = 0; var bestS = -1.0
+        for (ph in 0 until bestLag) { var s = 0.0; var k = ph; while (k < n) { s += on[k]; k += bestLag }; if (s > bestS) { bestS = s; bestPh = ph } }
+        val out = ArrayList<Long>(); var k = bestPh
+        while (k < n) { out.add((k / fps * 1000).toLong()); k += bestLag }
+        return out
+    }
+}

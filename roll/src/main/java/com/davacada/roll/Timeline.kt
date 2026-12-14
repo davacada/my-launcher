@@ -39,6 +39,9 @@ class Timeline(ctx: Context) : View(ctx) {
     var project: Project? = null
         set(v) { field = v; invalidate() }
     var selected = -1
+    /** Selecting several V1 clips: their indexes (null = off). */
+    var multi: MutableSet<Int>? = null
+    var onMulti: (() -> Unit)? = null
         set(v) { field = v; invalidate() }
     var onScrub: ((Long) -> Unit)? = null
     var onSelect: ((Int) -> Unit)? = null
@@ -138,6 +141,8 @@ class Timeline(ctx: Context) : View(ctx) {
         textSize = dp(10f) * Themes.current.scale; typeface = Themes.face(context, true) ?: Typeface.create("sans-serif-medium", Typeface.BOLD)
     }
     private val sel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.AMBER; style = Paint.Style.STROKE; strokeWidth = dp(2.2f) }
+    private val markP = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val multiP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(3f) }
 
     // ---- skins: how clips, sound and the playhead are drawn in each style
     private val skin = Themes.current.skin
@@ -315,6 +320,18 @@ class Timeline(ctx: Context) : View(ctx) {
             for (k in 1 until 5) { val xx = x + k * step * pxPerMs / 5; if (xx > headW && xx < width) c.drawRect(xx, rulerH - dp(5f), xx + 1, rulerH, tick) }
             t += step
         }
+        // markers: beats as small ticks, your own as flags with a faint line down
+        for (m in p.markers) {
+            val x = x0 + m.t * pxPerMs
+            if (x < headW || x > width) continue
+            if (m.beat) { markP.color = Themes.alpha(0xFF7CD1FF.toInt(), 0.9f); c.drawRect(x - dp(0.6f), rulerH - dp(7f), x + dp(0.6f), rulerH, markP) }
+            else {
+                markP.color = Themes.alpha(C.AMBER, 0.25f); c.drawRect(x - dp(0.5f), rulerH, x + dp(0.5f), height.toFloat(), markP)
+                markP.color = C.AMBER
+                val f = Path().apply { moveTo(x - dp(5f), dp(2f)); lineTo(x + dp(5f), dp(2f)); lineTo(x + dp(5f), dp(9f)); lineTo(x, dp(13f)); lineTo(x - dp(5f), dp(9f)); close() }
+                c.drawPath(f, markP)
+            }
+        }
         // playhead: red, full height
         val cx = midX
         drawPlayhead(c, cx)
@@ -373,7 +390,13 @@ class Timeline(ctx: Context) : View(ctx) {
         }
     }
 
-    private fun drawClip(c: Canvas, clip: Clip, i: Int, a: Float, b: Float) = drawClipAt(c, clip, a, b, vTop, i == selected)
+    private fun drawClip(c: Canvas, clip: Clip, i: Int, a: Float, b: Float) {
+        drawClipAt(c, clip, a, b, vTop, i == selected && multi == null)
+        if (multi?.contains(i) == true) {
+            multiP.color = C.AMBER; r.set(a + dp(2f), vTop + dp(2f), b - dp(2f), vTop + vH - dp(2f)); c.drawRoundRect(r, dp(4f), dp(4f), multiP)
+            markP.color = C.AMBER; c.drawCircle(r.right - dp(9f), r.top + dp(9f), dp(6f), markP)
+        }
+    }
 
     private fun drawClipAt(c: Canvas, clip: Clip, a: Float, b: Float, top: Float, isSel: Boolean) {
         r.set(a + dp(1f), top + dp(1f), b - dp(1f), top + vH - dp(1f))
@@ -609,6 +632,7 @@ class Timeline(ctx: Context) : View(ctx) {
         var t = 0L; p.clips.forEach { t += it.lengthMs; out.add(t) }
         p.texts.forEach { if (it !== except) { out.add(it.startMs); out.add(it.endMs) } }
         p.audio.forEach { if (it !== except) { out.add(it.startMs); out.add(it.endMs) } }
+        p.markers.forEach { out.add(it.t) }
         return out
     }
     private fun snap(p: Project, t: Long, except: Any?): Long {
@@ -671,6 +695,7 @@ class Timeline(ctx: Context) : View(ctx) {
             }
             val i = clipAt(e.x, e.y)
             selectedText = null
+            multi?.let { m -> if (i >= 0 && p.clips[i].still != "gap") { if (!m.remove(i)) m.add(i); performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); invalidate(); onMulti?.invoke() }; return true }
             onSelect?.invoke(if (i == selected) -1 else i); return true
         }
         override fun onLongPress(e: MotionEvent) {

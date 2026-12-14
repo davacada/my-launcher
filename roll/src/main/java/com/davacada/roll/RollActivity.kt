@@ -236,6 +236,10 @@ class RollActivity : Activity() {
                             "detach" to { closeClipPanel(true); p.clips[1].ramp = null; reloadPlayer(true); timeline?.selected = 0; seekTimeline(300); detachSound(0) },
                             "export-panel" to { closePanel(true); openExport(); exFps = 60; exQuality = 3; renderExport() },
                             "export-close" to { closeExport() },
+                            "markers" to { closePanel(true); seekTimeline(2000); toggleMarker(); seekTimeline(6000); toggleMarker(); p.audio.firstOrNull()?.let { audioEditor(it) } },
+                            "beats" to { work { val a0 = p.audio.firstOrNull() ?: return@work; val b = Beats.find(this, a0.uri, a0.inMs, a0.lengthMs); main.post { b.forEach { p.markers.add(Marker(a0.startMs + it, true)) }; log("beats ${b.size}"); timeline?.invalidate() } } },
+                            "multi" to { closeClipPanel(true); startMulti(0); timeline?.multi?.add(2); timeline?.invalidate(); multiPanel() },
+                            "multi-done" to { endMulti() },
                             "ov-add" to { seekTimeline(1200); placeOverlays(listOf(clip(vids.getOrElse(1) { vids[0] }).apply { endMs = 4000; fit = true; scale = 0.8f })); seekTimeline(2200) },
                             "mask" to { p.overlays.firstOrNull()?.let { it.mask = "circle"; it.maskW = 0.6f; it.maskH = 0.6f; it.feather = 0.15f; maskPanel(it) } },
                             "blend" to { closeClipPanel(true); p.overlays.firstOrNull()?.let { it.blend = "screen"; blendPanel(it) } },
@@ -721,6 +725,7 @@ class RollActivity : Activity() {
         val col = vcol()
         col.addView(headline("Clip ${i + 1}", "${fmt(c.lengthMs, true)} · from ${fmt(c.startMs)} to ${fmt(c.endMs)} of the original"))
         fun move(to: Int) { snapshot(); val x = p.clips.removeAt(i); p.clips.add(to, x); timeline?.selected = to; store.save(p); reloadPlayer(true); refresh(); closeSheet() }
+        col.addView(action(R.drawable.i_copy, "Select several", "Tap more clips, then delete, copy, move or change them together") { closeSheet(); startMulti(i) })
         if (i > 0) col.addView(action(R.drawable.i_left, "Move earlier") { move(i - 1) })
         if (i < p.clips.size - 1) col.addView(action(R.drawable.i_right, "Move later") { move(i + 1) })
         col.addView(action(R.drawable.i_aspect, "Frame", "Fit or fill, move, zoom, rotate, flip") { closeSheet(); framePanel(i) })
@@ -1000,6 +1005,7 @@ class RollActivity : Activity() {
         bar.addView(barBtn(R.drawable.i_paste, "Paste", if (clipboard != null) C.TEXT else C.FAINT) { pasteAtPlayhead() }, LinearLayout.LayoutParams(-2, -1))
         bar.addView(barBtn(R.drawable.i_split, "Blade") { split() }, LinearLayout.LayoutParams(-2, -1))
         bar.addView(barBtn(R.drawable.i_freeze, "Freeze") { freezeFrame() }, LinearLayout.LayoutParams(-2, -1))
+        bar.addView(barBtn(R.drawable.i_marker, "Marker") { toggleMarker() }.apply { setOnLongClickListener { markerMenu(); true } }, LinearLayout.LayoutParams(-2, -1))
         bar.addView(barBtn(R.drawable.i_trans, "Transition") {
             val sel = timeline?.selected ?: -1
             when { sel < 0 -> toast("Tap a clip first"); sel >= p.clips.size - 1 -> toast("The last clip has nothing after it"); else -> transitionPanel(sel) } }, LinearLayout.LayoutParams(-2, -1))
@@ -1527,6 +1533,83 @@ class RollActivity : Activity() {
             toast("First keyframe set. Move the playhead, then change the framing: Roll adds the next one")
         }
         framePanelFor(c)
+    }
+
+    // ---------------------------------------------------------------- markers
+
+    /** A marker at the playhead (or takes away the one that's there). */
+    private fun toggleMarker() {
+        val p = project ?: return
+        val t = timeline?.time() ?: 0L
+        val tol = 150L
+        val here = p.markers.firstOrNull { !it.beat && kotlin.math.abs(it.t - t) < tol }
+        snapshot()
+        if (here != null) { p.markers.remove(here); toast("Marker removed") } else { p.markers.add(Marker(t)); toast("Marker at ${fmt(t, true)} · hold the flag for more") }
+        store.save(p); timeline?.invalidate()
+    }
+
+    private fun markerMenu() {
+        val p = project ?: return
+        val t = timeline?.time() ?: 0L
+        val mine = p.markers.filter { !it.beat }.sortedBy { it.t }; val beats = p.markers.count { it.beat }
+        val col = vcol()
+        col.addView(headline("Markers", "${mine.size} of yours · $beats beats"))
+        col.addView(action(R.drawable.i_marker, "Marker here", "Or tap the flag") { closeSheet(); toggleMarker() })
+        mine.lastOrNull { it.t < t - 100 }?.let { m -> col.addView(action(R.drawable.i_left, "Previous marker", fmt(m.t, true)) { closeSheet(); seekTimeline(m.t) }) }
+        mine.firstOrNull { it.t > t + 100 }?.let { m -> col.addView(action(R.drawable.i_right, "Next marker", fmt(m.t, true)) { closeSheet(); seekTimeline(m.t) }) }
+        if (mine.isNotEmpty()) col.addView(action(R.drawable.i_trash, "Clear your markers", null, 0xFFFF6B5E.toInt()) { closeSheet(); snapshot(); p.markers.removeAll { !it.beat }; store.save(p); timeline?.invalidate() })
+        if (beats > 0) col.addView(action(R.drawable.i_trash, "Clear the beats", null, 0xFFFF6B5E.toInt()) { closeSheet(); snapshot(); p.markers.removeAll { it.beat }; store.save(p); timeline?.invalidate() })
+        if (p.audio.none { it.kind == "music" }) col.addView(text("Add music and tap it → Find the beats, to get beat markers.", 12f, C.SUB).apply { setPadding(dp(4), dp(10), 0, 0) })
+        sheet(col)
+    }
+
+    // ---------------------------------------------------------------- several clips at once
+
+    private fun startMulti(first: Int) {
+        val tl = timeline ?: return
+        tl.multi = mutableSetOf(first); tl.selected = -1
+        tl.onMulti = { multiPanel() }
+        tl.invalidate(); multiPanel()
+    }
+
+    private fun endMulti() { timeline?.let { it.multi = null; it.onMulti = null; it.invalidate() }; panelOpen = false; editBottom() }
+
+    private fun multiPanel() {
+        val p = project ?: return
+        val m = timeline?.multi ?: return
+        val sel = m.filter { it in p.clips.indices }.sorted()
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(text("${sel.size} CLIP${if (sel.size == 1) "" else "S"} SELECTED · TAP CLIPS TO ADD OR REMOVE", 11f, C.SUB, true).apply { letterSpacing = 0.1f; setPadding(dp(18), dp(2), dp(18), dp(8)) })
+        fun done(keepSel: List<Int>? = null) { store.save(p); reloadPlayer(keepTime = true); refresh(); timeline?.multi = keepSel?.toMutableSet() ?: mutableSetOf(); timeline?.invalidate(); multiPanel() }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), 0, dp(8), 0) }
+        fun btn(icon: Int, label: String, color: Int = C.TEXT, f: () -> Unit) = row.addView(bare(icon, label, color, 20) { if (sel.isEmpty()) toast("Tap clips to select them") else f() })
+        btn(R.drawable.i_trash, "Delete", 0xFFFF6B5E.toInt()) { snapshot(); sel.sortedDescending().forEach { p.clips.removeAt(it) }; done() }
+        btn(R.drawable.i_copy, "Duplicate") { snapshot(); val copies = sel.map { p.clips[it].copy() }; val at = sel.last() + 1; p.clips.addAll(at, copies); done((at until at + copies.size).toList()) }
+        btn(R.drawable.i_left, "Earlier") {
+            if (sel.first() == 0) { toast("Already at the start"); return@btn }
+            snapshot(); val block = sel.map { p.clips[it] }; sel.sortedDescending().forEach { p.clips.removeAt(it) }
+            val at = (sel.first() - 1).coerceAtLeast(0); p.clips.addAll(at, block); done((at until at + block.size).toList()) }
+        btn(R.drawable.i_right, "Later") {
+            if (sel.last() >= p.clips.size - 1) { toast("Already at the end"); return@btn }
+            snapshot(); val block = sel.map { p.clips[it] }; sel.sortedDescending().forEach { p.clips.removeAt(it) }
+            val at = (sel.first() + 1).coerceAtMost(p.clips.size); p.clips.addAll(at, block); done((at until at + block.size).toList()) }
+        btn(R.drawable.i_volume, if (sel.all { p.clips[it].volume == 0f }) "Unmute" else "Mute") { snapshot(); val mute = !sel.all { p.clips[it].volume == 0f }; sel.forEach { p.clips[it].volume = if (mute) 0f else 1f }; done(sel) }
+        btn(R.drawable.i_trans, "Dissolve") { snapshot(); sel.forEach { if (it < p.clips.size - 1) { p.clips[it].trans = "dissolve"; p.clips[it].transMs = 500 } }; refreshDissolves(); done(sel) }
+        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+        val sp = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), dp(10), dp(18), 0) }
+        sp.addView(text("Speed", 13.5f, C.SUB), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(14) })
+        listOf(0.5f, 1f, 1.5f, 2f).forEach { v -> sp.addView(word("${if (v == v.toInt().toFloat()) v.toInt().toString() else v.toString()}×", sel.isNotEmpty() && sel.all { p.clips[it].speed == v && p.clips[it].ramp == null }, 14f) {
+            if (sel.isEmpty()) return@word; snapshot(); sel.forEach { p.clips[it].speed = v; p.clips[it].ramp = null }; done(sel) }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(16) }) }
+        col.addView(sp)
+        col.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(14), 0)
+            addView(context.word("All", false, 14f) { timeline?.multi = p.clips.indices.filter { p.clips[it].still != "gap" }.toMutableSet(); timeline?.invalidate(); multiPanel() })
+            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(context.text("Done", 14f, C.AMBER, true).apply { setPadding(dp(4), dp(8), dp(4), dp(8)); background = ripple(); setOnClickListener { endMulti() } })
+        }, LinearLayout.LayoutParams(-1, dp(46)))
+        val b = bottom ?: return
+        panelOpen = true; b.removeAllViews(); b.addView(col, FrameLayout.LayoutParams(-1, -1))
     }
 
     /** A small panel for a V2 / V3 clip: [build] adds the controls; changes show straight away. */
@@ -2433,6 +2516,20 @@ class RollActivity : Activity() {
         timeline?.selectedText = a.id
         fun again() { val keep = clipPanelBefore; audioEditor(a); clipPanelBefore = keep }
         fun changed() { timeline?.invalidate() }
+        val beatRow = action(R.drawable.i_marker, "Find the beats", "Beat markers on the ruler: cuts and clips snap to them") {
+            toast("Listening for the beat…")
+            work {
+                val beats = Beats.find(this, a.uri, a.inMs, a.lengthMs)
+                main.post {
+                    p.markers.removeAll { it.beat && it.t >= a.startMs && it.t <= a.endMs }
+                    beats.forEach { b -> p.markers.add(Marker(a.startMs + b, beat = true)) }
+                    store.save(p); timeline?.invalidate()
+                    val bpm = if (beats.size > 1) (60000.0 * (beats.size - 1) / (beats.last() - beats.first())).toInt() else 0
+                    toast(if (beats.isEmpty()) "No clear beat found" else "${beats.size} beats · about $bpm bpm")
+                    android.util.Log.i("ROLLTEST", "beats ${beats.size} bpm $bpm")
+                }
+            }
+        }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), 0, dp(18), dp(4))
@@ -2447,6 +2544,7 @@ class RollActivity : Activity() {
         if (a.sourceMs > 1500) s.addView(LrSlider(this, "Starts in the file at", a.inMs / 1000f, 0f, maxOf(0.1f, (a.sourceMs - 1000) / 1000f), null, { fmt((it * 1000).toLong(), true) }) { v ->
             a.inMs = (v * 1000).toLong(); a.lengthMs = minOf(a.lengthMs, a.sourceMs - a.inMs); changed() })
         s.addView(LrSlider(this, "Length", a.lengthMs / 1000f, 0.5f, maxOf(0.6f, minOf((a.sourceMs - a.inMs) / 1000f, maxOf(1f, (p.lengthMs - a.startMs) / 1000f))), null, { "%.1f s".format(it) }) { v -> a.lengthMs = (v * 1000).toLong(); changed() })
+        if (a.kind == "music") s.addView(beatRow)
         s.addView(fxButton("Effects", a.fx) { val keep = clipPanelBefore; fxEditor(a.fx, a.name) { bedKey = ""; refreshSoundtrack(); audioEditor(a); clipPanelBefore = keep }; clipPanelBefore = keep })
         val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         r.addView(bare(R.drawable.i_left, "Starts here", size = 20) { a.startMs = (timeline?.time() ?: 0L).coerceAtMost(maxOf(0, p.lengthMs - 500)); changed(); again() })

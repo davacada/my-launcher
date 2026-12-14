@@ -263,6 +263,8 @@ class Project(val id: String = UUID.randomUUID().toString(), var name: String = 
     var grade = Grade()
     var aspect = "original"        // original, 9:16, 4:5, 1:1, 4:3, 16:9, 21:9
     val texts = mutableListOf<TextItem>()
+    /** Markers on the ruler: your own (tap the flag) and beats found in the music. */
+    val markers = mutableListOf<Marker>()
     val audio = mutableListOf<AudioItem>()
     var duck = true                // music dips under voiceovers
     /** The clips' sound crossfades across each cut over this long (0 = straight cuts). */
@@ -339,6 +341,7 @@ class Project(val id: String = UUID.randomUUID().toString(), var name: String = 
         .put("atracks", JSONArray().apply { aTracks.forEach { put(it.json()) } })
         .put("overlays", JSONArray().apply { overlays.forEach { put(it.json()) } }).put("vtracks", JSONArray().apply { vTracks.forEach { put(it.json()) } })
         .put("adjusts", JSONArray().apply { adjusts.forEach { put(it.json()) } })
+        .put("markers", JSONArray().apply { markers.forEach { put(JSONObject().put("t", it.t).put("b", it.beat)) } })
 
     /** Takes everything from [q] (undo / redo). */
     fun copyFrom(q: Project) {
@@ -347,6 +350,7 @@ class Project(val id: String = UUID.randomUUID().toString(), var name: String = 
         vMute = q.vMute; vSolo = q.vSolo; vLock = q.vLock; vHide = q.vHide; tHide = q.tHide; tLock = q.tLock
         aTracks.clear(); aTracks.addAll(q.aTracks.map { Track(it.mute, it.solo, it.lock) })
         adjusts.clear(); adjusts.addAll(q.adjusts)
+        markers.clear(); markers.addAll(q.markers)
         overlays.clear(); overlays.addAll(q.overlays); vTracks.clear(); vTracks.addAll(q.vTracks.map { Track(it.mute, it.solo, it.lock, it.hide) })
     }
 
@@ -357,6 +361,7 @@ class Project(val id: String = UUID.randomUUID().toString(), var name: String = 
             grade = Grade.from(o.optJSONObject("grade")); aspect = o.optString("aspect", "original"); mute = o.optBoolean("mute")
             o.optJSONArray("texts")?.let { a -> for (i in 0 until a.length()) texts.add(TextItem.from(a.getJSONObject(i))) }
             o.optJSONArray("audio")?.let { a -> for (i in 0 until a.length()) audio.add(AudioItem.from(a.getJSONObject(i))) }
+            o.optJSONArray("markers")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { markers.add(Marker(it.optLong("t"), it.optBoolean("b"))) } }
             duck = o.optBoolean("duck", true); clipFx.copyFrom(SoundFx.from(o.optJSONObject("cfx"))); normalize = o.optBoolean("norm", true); xfadeMs = o.optLong("xf", 0L)
             o.optJSONObject("tracks")?.let { t -> vMute = t.optBoolean("vm"); vSolo = t.optBoolean("vs"); vLock = t.optBoolean("vl"); vHide = t.optBoolean("vh"); tHide = false; tLock = false   // the T1 lane is gone; titles always show
                 aTracks[0] = Track(t.optBoolean("am"), t.optBoolean("as"), t.optBoolean("al")) }
@@ -394,3 +399,6 @@ class Projects(private val ctx: Context) {
         }
     }
 }
+
+/** A marker at [t] (edit time); [beat] ones come from the music. */
+class Marker(val t: Long, val beat: Boolean = false)
