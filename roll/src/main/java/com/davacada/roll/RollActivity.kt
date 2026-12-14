@@ -231,6 +231,8 @@ class RollActivity : Activity() {
                         ) else listOf<Pair<String, () -> Unit>>(
                             "editor" to { seekTimeline(1500); timeline?.selected = 0; refresh() },
                             "frame" to { framePanel(0) },
+                            "keyframes" to { closePanel(false); seekTimeline(300); startKeyframes(p.clips[0]); seekTimeline(1800); p.clips[0].scale = 1.5f; p.clips[0].ox = 0.2f; p.clips[0].setKey(localOf(p.clips[0])); framePanel(0) },
+                            "ramp" to { closePanel(false); p.clips[1].ramp = Clip.RAMPS[0].second.copyOf(); reloadPlayer(true); rampPanel(1) },
                             "transition" to { closeClipPanel(false); transitionPanel(0) },
                             "text-style" to { closeClipPanel(false); seekTimeline(1500); textTab = "style"; textEditor(p.texts[0]) },
                             "text-font" to { val k = clipPanelBefore; textTab = "font"; textEditor(p.texts[0]); clipPanelBefore = k },
@@ -270,6 +272,10 @@ class RollActivity : Activity() {
                     val shots = listOf(1500L, starts[1] - 10, starts[1] + 300, starts[2] - 150, starts[2] + 1500, starts[3] + 800)
                     shots.forEachIndexed { k, t -> main.postDelayed({ seekTimeline(t); log("shot $k at $t") }, 4000L + k * 4000L) }
                     main.postDelayed({
+                        // a speed ramp and keyframes, to check the export follows them
+                        p.clips.last().ramp = Clip.RAMPS[1].second.copyOf()
+                        p.clips[0].apply { keys.clear(); keys.add(Key(0, 1f, 0f, 0f, 0f, 1f)); keys.add(Key(lengthMs, 1.6f, 0.2f, 0f, 10f, 1f)) }
+                        store.save(p); log("expected length ${p.lengthMs} ms")
                         log("export start (with music)"); openExport(); exFormat = "video"; exShort = 360; exFps = 25; startExport()
                         // then once more without the music, to compare
                         val again = object : Runnable { override fun run() {
@@ -667,7 +673,7 @@ class RollActivity : Activity() {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(8), dp(4), dp(8), dp(4)); background = ripple()
                     addView(context.text(if (sp == sp.toInt().toFloat()) sp.toInt().toString() else sp.toString().removePrefix("0"), 16f, if (on) C.AMBER else C.TEXT, on, mono = true))
                     addView(View(context).apply { background = pill(if (on) C.AMBER else 0, dpf(2f)) }, LinearLayout.LayoutParams(dp(18), dp(3)).apply { topMargin = dp(6) })
-                    setOnClickListener { p.clips[i].speed = sp; store.save(p); reloadPlayer(keepTime = true); refresh(); draw() }
+                    setOnClickListener { p.clips[i].speed = sp; p.clips[i].ramp = null; store.save(p); reloadPlayer(keepTime = true); refresh(); draw() }
                 })
             }
         }
@@ -897,6 +903,7 @@ class RollActivity : Activity() {
         tr.addView(playBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
         tr.addView(bare(R.drawable.i_redo, null, size = 20) { redoStep() })
         tr.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        tr.addView(bare(R.drawable.i_still, null, size = 20) { takeStill() }.apply { contentDescription = "Take a still" })
         tr.addView(bare(R.drawable.i_aspect, null, size = 20) { aspectMenu() })
         col.addView(tr)
         bottom = FrameLayout(this)
@@ -1031,8 +1038,10 @@ class RollActivity : Activity() {
         val col = vcol()
         col.addView(headline("Transform", if (o != null) "V${o.track + 2} clip" else "Clip ${sel + 1}"))
         col.addView(action(R.drawable.i_aspect, "Frame", "Size, position, rotation, crop to the format") { closeSheet(); if (o != null) framePanelFor(o) else framePanel(sel) })
+        col.addView(action(R.drawable.i_key, "Keyframes", if (c.keys.isNotEmpty()) "${c.keys.size} on this clip · zoom, move, turn over time" else "Zoom, move, turn${if (o != null) ", fade" else ""} over time") { closeSheet(); startKeyframes(c) })
         if (o == null) {
-            col.addView(action(R.drawable.i_speed, "Speed", if (c.speed != 1f) "${c.speed}×" else "Slow motion, fast forward") { closeSheet(); speedMenu(sel) })
+            col.addView(action(R.drawable.i_speed, "Speed", if (c.ramp != null) "Ramped" else if (c.speed != 1f) "${c.speed}×" else "Slow motion, fast forward") { closeSheet(); speedMenu(sel) })
+            col.addView(action(R.drawable.i_ramp, "Speed ramp", if (c.ramp != null) "On · tap to change" else "Montage, Hero, Bullet … or draw your own") { closeSheet(); rampPanel(sel) })
             if (c.still.isEmpty()) col.addView(action(R.drawable.i_reverse, "Reverse", if (c.revOf != null) "Play it forwards again" else "Play it backwards") { closeSheet(); reverseClip(sel) })
         }
         sheet(col)
@@ -1102,7 +1111,7 @@ class RollActivity : Activity() {
     private fun clipParams() {
         val p = project ?: return; val pl = player ?: return
         val c = p.clips.getOrNull(pl.currentMediaItemIndex) ?: return
-        pl.playbackParameters = PlaybackParameters(c.speed)
+        pl.playbackParameters = PlaybackParameters(c.speedAtSrc(pl.currentPosition))
         pl.volume = if (!p.clipSound()) 0f else c.volume
         refreshSoundtrack()
     }
@@ -1125,7 +1134,8 @@ class RollActivity : Activity() {
         val p = project ?: return; val pl = player ?: return
         if (p.clips.isEmpty()) return
         val (i, off) = p.at(t)
-        pl.seekTo(i, (off * p.clips[i].speed).toLong())
+        pl.seekTo(i, p.clips[i].srcAt(off))
+        if (p.clips[i].ramp != null) pl.playbackParameters = PlaybackParameters(p.clips[i].speedAtSrc(p.clips[i].srcAt(off)))
         timeline?.setTime(t); refreshTime(); updateFrame(i, off)
         bed?.seekTo(t)
     }
@@ -1134,7 +1144,7 @@ class RollActivity : Activity() {
         val p = project ?: return 0; val pl = player ?: return 0
         val i = pl.currentMediaItemIndex.coerceIn(0, maxOf(0, p.clips.size - 1))
         if (p.clips.isEmpty()) return 0
-        return p.startOf(i) + (pl.currentPosition / p.clips[i].speed).toLong()
+        return p.startOf(i) + p.clips[i].localAt(pl.currentPosition)
     }
 
     private val ticker = object : Runnable {
@@ -1142,6 +1152,9 @@ class RollActivity : Activity() {
             val pl = player ?: return
             if (!pl.isPlaying) return
             timeline?.setTime(timelineTime()); refreshTime(); updateFrame()
+            // a speed ramp: follow it step by step
+            project?.clips?.getOrNull(pl.currentMediaItemIndex)?.takeIf { it.ramp != null }?.let { c ->
+                val sp = c.speedAtSrc(pl.currentPosition); if (kotlin.math.abs(pl.playbackParameters.speed - sp) > 0.01f) pl.playbackParameters = PlaybackParameters(sp) }
             bed?.let { b -> val t = timelineTime(); if (b.isPlaying && kotlin.math.abs(b.currentPosition - t) > 150) b.seekTo(t) }
             main.postDelayed(this, 16)
         }
@@ -1222,7 +1235,7 @@ class RollActivity : Activity() {
         if (!::glView.isInitialized || p.clips.isEmpty()) return
         val pl = player
         val i = if (index >= 0) index else (pl?.currentMediaItemIndex ?: 0).coerceIn(0, p.clips.size - 1)
-        val local = if (localMs >= 0) localMs else ((pl?.currentPosition ?: 0L) / p.clips[i].speed).toLong()
+        val local = if (localMs >= 0) localMs else p.clips[i].localAt(pl?.currentPosition ?: 0L)
         val f = Scene.frame(p.clips, i, local, Render.ratio(p))
         glView.prevBitmap = f.prev?.let { dissolves[it.id] }
         glView.frame = f
@@ -1340,10 +1353,15 @@ class RollActivity : Activity() {
         } else p.at(t)
         val c = p.clips[i]
         if (c.still == "gap") { toast("Nothing to cut there"); return }
-        val cut = c.startMs + (off * c.speed).toLong()
+        val cut = c.startMs + c.srcAt(off)
         if (cut - c.startMs < 200 || c.endMs - cut < 200) { toast("Too close to the edge of the clip"); return }
         snapshot()
-        val b = c.copy(); b.startMs = cut; c.endMs = cut; c.trans = "none"
+        val b = c.copy()
+        // a ramp and keyframes carry on into both halves
+        b.ramp = c.subRamp(cut - c.startMs, c.endMs - c.startMs); val ra = c.subRamp(0, cut - c.startMs)
+        b.keys.clear(); c.keys.forEach { k -> if (k.t >= off) b.keys.add(Key(k.t - off, k.scale, k.ox, k.oy, k.rot, k.op)) }
+        if (c.keys.isNotEmpty()) { val mid = c.poseAt(off); if (b.keys.none { it.t == 0L }) b.keys.add(0, Key(0, mid.scale, mid.ox, mid.oy, mid.rot, mid.op)); c.keys.removeAll { it.t > off }; c.keys.add(Key(off, mid.scale, mid.ox, mid.oy, mid.rot, mid.op)) }
+        b.startMs = cut; c.endMs = cut; c.trans = "none"; c.ramp = ra
         p.clips.add(i + 1, b)
         timeline?.selected = i + 1
         store.save(p); reloadPlayer(keepTime = true); refresh()
@@ -1408,7 +1426,11 @@ class RollActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val s = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), 0, dp(18), dp(6)) }
         fun again() { val keep = clipPanelBefore; framePanelFor(c); clipPanelBefore = keep }
-        fun changed() { updateFrame() }
+        // keyframes: the sliders show (and change) the framing at the playhead
+        val local = localOf(c)
+        if (c.keys.isNotEmpty()) { val k = c.poseAt(local); c.scale = k.scale; c.ox = k.ox; c.oy = k.oy; c.rot = k.rot; c.opacity = k.op }
+        fun changed() { if (c.keys.isNotEmpty()) { c.setKey(localOf(c)); timeline?.invalidate() }; updateFrame() }
+        s.addView(keyRow(c) { again() })
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         row1.addView(word("Fill", !c.fit, 14f) { c.fit = false; changed(); again() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(14) })
         row1.addView(word("Fit", c.fit, 14f) { c.fit = true; changed(); again() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(22) })
@@ -1441,6 +1463,74 @@ class RollActivity : Activity() {
         updateFrame()
     }
 
+    /** Where the playhead is inside clip [c] (edit time from its start). */
+    private fun localOf(c: Clip): Long {
+        val p = project ?: return 0; val t = timeline?.time() ?: 0L
+        val i = p.clips.indexOf(c)
+        return (if (i >= 0) t - p.startOf(i) else t - c.at).coerceIn(0, c.lengthMs)
+    }
+
+    /** ◆ add / remove a keyframe at the playhead, ‹ › jump between them. */
+    private fun keyRow(c: Clip, again: () -> Unit): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(6))
+        val p = project!!
+        val i = p.clips.indexOf(c); val start = if (i >= 0) p.startOf(i) else c.at
+        val here = c.keyNear(localOf(c))
+        fun jump(k: Key?) { if (k == null) return; seekTimeline(start + k.t); again() }
+        addView(context.text("◆", 18f, if (here != null) C.AMBER else C.SUB, true).apply { setPadding(dp(2), dp(4), dp(8), dp(4)) })
+        addView(context.word(if (here != null) "Remove keyframe" else if (c.keys.isEmpty()) "Add keyframe" else "Keyframe here", here != null, 14f) {
+            snapshot()
+            if (here != null) c.keys.remove(here) else c.setKey(localOf(c))
+            store.save(p); timeline?.invalidate(); updateFrame(); again()
+        })
+        addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        if (c.keys.isNotEmpty()) {
+            val now = localOf(c)
+            addView(bare(R.drawable.i_left, null, size = 20) { jump(c.keys.lastOrNull { it.t < now - 60 }) })
+            addView(context.text("${c.keys.size}", 13f, C.SUB, mono = true).apply { setPadding(dp(4), 0, dp(4), 0) })
+            addView(bare(R.drawable.i_right, null, size = 20) { jump(c.keys.firstOrNull { it.t > now + 60 }) })
+            addView(context.word("Clear", false, 13f) { snapshot(); c.keys.clear(); store.save(p); timeline?.invalidate(); updateFrame(); again() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        }
+    }
+
+    /** Keyframes: the first one goes at the playhead (inside the clip), then the frame panel does the rest. */
+    private fun startKeyframes(c: Clip) {
+        val p = project ?: return
+        val i = p.clips.indexOf(c); val start = if (i >= 0) p.startOf(i) else c.at
+        val t = timeline?.time() ?: 0L
+        if (t < start || t > start + c.lengthMs) seekTimeline(start + 40)
+        if (c.keys.isEmpty()) {
+            snapshot(); c.setKey(localOf(c)); store.save(p); timeline?.invalidate()
+            toast("First keyframe set. Move the playhead, then change the framing: Roll adds the next one")
+        }
+        framePanelFor(c)
+    }
+
+    /** Speed ramp: ready-made curves, or drag your own (6 points, 0.1× … 10×). */
+    private fun rampPanel(i: Int) {
+        val p = project ?: return
+        val c = p.clips.getOrNull(i) ?: return
+        timeline?.selected = i
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun again() { val keep = clipPanelBefore; rampPanel(i); clipPanelBefore = keep }
+        fun apply() { store.save(p); reloadPlayer(keepTime = true); refresh(); again() }
+        col.addView(text("SPEED RAMP · CLIP ${i + 1}", 11f, C.SUB, true).apply { letterSpacing = 0.14f; setPadding(dp(18), dp(2), 0, dp(6)) })
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), 0, dp(14), dp(4)) }
+        chips.addView(word("Steady", c.ramp == null, 14f) { snapshot(); c.ramp = null; apply() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(14) })
+        Clip.RAMPS.forEach { (name, r) ->
+            chips.addView(word(name, c.ramp?.contentEquals(r) == true, 14f) { snapshot(); c.ramp = r.copyOf(); c.speed = 1f; apply(); main.postDelayed({ seekTimeline(p.startOf(i)); player?.play() }, 400) },
+                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(14) })
+        }
+        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
+        val s = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(4), dp(18), 0) }
+        val r = c.ramp ?: floatArrayOf(1f, 1f, 1f, 1f, 1f, 1f)
+        s.addView(RampView(this, r) { if (c.ramp == null) { snapshot(); c.ramp = r; c.speed = 1f }; apply() })
+        s.addView(text("Clip ${i + 1} lasts ${fmt(c.lengthMs, true)} · drag a point up to speed up, down to slow down", 11.5f, C.FAINT).apply { setPadding(dp(4), dp(4), 0, 0) })
+        col.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(s) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(clipFooter("Clip ${i + 1}"), LinearLayout.LayoutParams(-1, dp(46)))
+        openClipPanel(col)
+    }
+
     private var touchX = 0f; private var touchY = 0f; private var touchDist = 0f; private var touchScale = 1f
     private fun frameTouch(e: android.view.MotionEvent) {
         val c = framingClip ?: return
@@ -1455,6 +1545,7 @@ class RollActivity : Activity() {
                     c.ox = (c.ox + (e.x - touchX) / w).coerceIn(-1f, 1f); c.oy = (c.oy - (e.y - touchY) / h).coerceIn(-1f, 1f)
                     touchX = e.x; touchY = e.y
                 }
+                if (c.keys.isNotEmpty()) c.setKey(localOf(c))
                 updateFrame()
             }
             android.view.MotionEvent.ACTION_POINTER_UP -> { touchDist = 0f; val k = if (e.actionIndex == 0) 1 else 0; touchX = e.getX(k); touchY = e.getY(k) }
@@ -1747,7 +1838,8 @@ class RollActivity : Activity() {
             if (playing && !pl.playWhenReady) pl.play() else if (!playing && pl.playWhenReady) pl.pause()
             if (p.vTracks.getOrNull(k)?.hide == true) continue
             val kb = if (o.kenBurns) 1f + 0.14f * ((t - o.at).toFloat() / o.lengthMs.coerceAtLeast(1)).coerceIn(0f, 1f) else 1f
-            out[k] = floatArrayOf(o.aspect, if (o.fit) 1f else 0f, o.scale * kb, (o.rot * Math.PI / 180).toFloat(), o.ox, o.oy, if (o.flip) 1f else 0f, o.opacity)
+            val ps = o.poseAt(t - o.at)
+            out[k] = floatArrayOf(o.aspect, if (o.fit) 1f else 0f, ps.scale * kb, (ps.rot * Math.PI / 180).toFloat(), ps.ox, ps.oy, if (o.flip) 1f else 0f, ps.op)
         }
         glView.layers = out
     }
@@ -2439,7 +2531,7 @@ class RollActivity : Activity() {
         val t = timeline?.time() ?: 0L
         val (i, off) = p.at(t)
         val c = p.clips[i]
-        val srcMs = c.startMs + (off * c.speed).toLong()
+        val srcMs = c.startMs + c.srcAt(off)
         toast("Freezing ${fmt(t, true)}…")
         work {
             val still = try {
@@ -2793,6 +2885,29 @@ class RollActivity : Activity() {
 
     // ---------------------------------------------------------------- frames
 
+    /** Take a still: the frame at the playhead, full size, with its grade, into Pictures/Roll. */
+    private fun takeStill() {
+        val p = project ?: return
+        if (p.clips.isEmpty()) return
+        player?.pause()
+        val t = timeline?.time() ?: 0L
+        val (i, off) = p.at(t)
+        val c = p.clips[i]
+        if (c.still == "gap") { toast("Nothing on V1 there"); return }
+        val src = c.startMs + c.srcAt(off)
+        val g = p.gradeAt(t)
+        glView.animate().alpha(0.2f).setDuration(70).withEndAction { glView.animate().alpha(1f).setDuration(160).start() }.start()   // a little shutter flash
+        work {
+            val full = frameAt(c, src, if (c.h > 0) minOf(c.h, 2160) else 1080, exact = true)
+            if (full == null) { main.post { toast("Couldn't read that frame") }; return@work }
+            val pic = gradePreview(full, g)
+            val f = File(cacheDir, "still.jpg"); f.outputStream().use { pic.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            val name = "Roll_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
+            val uri = Render.saveToGallery(this, f, name, "image/jpeg")
+            main.post { toast(if (uri != null) "Still saved to Pictures/Roll · ${pic.width}×${pic.height}" else "Couldn't save the still") }
+        }
+    }
+
     private fun frameAt(c: Clip, ms: Long, h: Int, exact: Boolean = false): Bitmap? = try {
         val mr = MediaMetadataRetriever(); mr.setDataSource(this, Uri.parse(c.uri))
         val w = if (c.w > 0 && c.h > 0) h * c.w / c.h else h
@@ -2876,7 +2991,7 @@ class RollActivity : Activity() {
         exPreview?.let { frame.setImageBitmap(it) } ?: work {
             val (ci, off) = p.at(timeline?.time() ?: 0)
             val c = p.clips.getOrNull(ci)
-            val bm = c?.let { frameAt(it, it.startMs + (off * it.speed).toLong(), 480, exact = true) }?.let { gradePreview(it, p.grade) }
+            val bm = c?.let { frameAt(it, it.startMs + it.srcAt(off), 480, exact = true) }?.let { gradePreview(it, p.grade) }
             main.post { exPreview = bm; frame.setImageBitmap(bm) }
         }
         /** A row of choices: a big value, a small line under it, and an amber bar under the chosen one. */

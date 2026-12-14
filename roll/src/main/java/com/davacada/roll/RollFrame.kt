@@ -65,7 +65,8 @@ class RollFrame(private val clips: List<Clip>, private val index: Int, private v
                         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
                     }
                     if (layerBmp[k] !== bm) { GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, layerTex[k]); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bm, 0); layerBmp[k] = bm }
-                    layerU[k] = floatArrayOf(o.aspect, if (o.fit) 1f else 0f, o.scale, (o.rot * Math.PI / 180).toFloat()) to floatArrayOf(o.ox, o.oy, if (o.flip) 1f else 0f, o.opacity)
+                    val ps = o.poseAt(t - o.at)
+                    layerU[k] = floatArrayOf(o.aspect, if (o.fit) 1f else 0f, ps.scale, (ps.rot * Math.PI / 180).toFloat()) to floatArrayOf(ps.ox, ps.oy, if (o.flip) 1f else 0f, ps.op)
                 }
             }
             prog.use()

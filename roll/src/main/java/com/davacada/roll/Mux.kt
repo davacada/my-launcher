@@ -31,7 +31,8 @@ object Mux {
         p.clips.forEachIndexed { i, c ->
             if (p.clipSound() && c.volume > 0f && c.still.isEmpty() && c.revOf == null) {
                 var pcm = Audio.decode(ctx, c.uri, c.startMs, (c.endMs - c.startMs))     // source time, speed 1
-                if (c.speed != 1f && pcm.isNotEmpty()) pcm = stretch(pcm, c.speed)
+                if (c.ramp != null && pcm.isNotEmpty()) pcm = stretchRamp(pcm, c)
+                else if (c.speed != 1f && pcm.isNotEmpty()) pcm = stretch(pcm, c.speed)
                 val at = (t * rate / 1000).toInt()
                 val frames = minOf(pcm.size / 2, (c.lengthMs * rate / 1000).toInt())
                 for (k in 0 until frames) {
@@ -105,6 +106,18 @@ object Mux {
     }
 
     /** Plays [pcm] (stereo 48 kHz) [speed] times faster without changing its pitch. */
+    /** A ramped clip's sound: each steady step stretched on its own, then joined. */
+    fun stretchRamp(pcm: ShortArray, c: Clip): ShortArray {
+        val frames = pcm.size / 2; val sp = c.stepSpeeds(); val out = ArrayList<ShortArray>()
+        for (k in 0 until Clip.STEPS) {
+            val a = (frames.toLong() * k / Clip.STEPS).toInt(); val b = (frames.toLong() * (k + 1) / Clip.STEPS).toInt()
+            if (b <= a) continue
+            out.add(stretch(pcm.copyOfRange(a * 2, b * 2), sp[k]))
+        }
+        val all = ShortArray(out.sumOf { it.size }); var o = 0; for (x in out) { x.copyInto(all, o); o += x.size }
+        return all
+    }
+
     fun stretch(pcm: ShortArray, speed: Float): ShortArray {
         val sp = SonicAudioProcessor(); sp.setSpeed(speed); sp.setPitch(1f)
         sp.configure(AudioProcessor.AudioFormat(Audio.RATE, 2, C.ENCODING_PCM_16BIT)); sp.flush()

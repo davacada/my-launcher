@@ -72,6 +72,15 @@ object Render {
         return out
     }
 
+    /** A speed ramp for the export: steady steps, in the clip's own (source) time from its first frame. */
+    private class RampSpeed(c: Clip) : SpeedProvider {
+        private val steps = c.stepSpeeds(); private val stepUs = (c.endMs - c.startMs) * 1000L / Clip.STEPS
+        private var origin = Long.MIN_VALUE
+        private fun idx(timeUs: Long): Int { if (origin == Long.MIN_VALUE) origin = timeUs; return (((timeUs - origin) / stepUs.coerceAtLeast(1)).toInt()).coerceIn(0, Clip.STEPS - 1) }
+        override fun getSpeed(timeUs: Long) = steps[idx(timeUs)]
+        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long { val k = idx(timeUs); return if (k >= Clip.STEPS - 1) androidx.media3.common.C.TIME_UNSET else origin + (k + 1) * stepUs }
+    }
+
     private class Constant(private val s: Float) : SpeedProvider {
         override fun getSpeed(timeUs: Long) = s
         override fun getNextSpeedChangeTimeUs(timeUs: Long) = androidx.media3.common.C.TIME_UNSET
@@ -93,8 +102,9 @@ object Render {
             val a = t; val b = t + c.lengthMs; t = b
             if (b <= fromMs || a >= toMs) continue
             val cc = Clip.from(c.json())   // same id
-            cc.startMs = c.startMs + ((maxOf(fromMs, a) - a) * c.speed).toLong()
-            cc.endMs = c.startMs + ((minOf(toMs, b) - a) * c.speed).toLong()
+            val s0 = c.srcAt(maxOf(fromMs, a) - a); val s1 = c.srcAt(minOf(toMs, b) - a)
+            cc.ramp = c.subRamp(s0, s1)
+            cc.startMs = c.startMs + s0; cc.endMs = c.startMs + s1
             if (cc.endMs - cc.startMs > 40) out.add(cc)
         }
         return out
@@ -136,7 +146,8 @@ object Render {
             val mi = MediaItem.Builder().setUri(Uri.parse(c.uri)).setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.startMs).setEndPositionMs(c.endMs).build()).build()
             val audio = ArrayList<AudioProcessor>(); val video = ArrayList<Effect>()
-            if (c.speed != 1f) {
+            if (c.ramp != null) video.add(SpeedChangeEffect(RampSpeed(c)))
+            else if (c.speed != 1f) {
                 if (withSound) { val pair = Effects.createExperimentalSpeedChangingEffect(Constant(c.speed)); audio.add(pair.first); video.add(pair.second) }
                 else video.add(SpeedChangeEffect(c.speed))
             }
@@ -175,7 +186,7 @@ object Render {
         for (c in clips) {
             val a = t; val b = t + c.lengthMs; t = b
             val inner = cuts.filter { it > a + 80 && it < b - 80 }
-            if (inner.isEmpty() || c.speed <= 0f) { out.add(c); continue }
+            if (inner.isEmpty() || c.speed <= 0f || c.ramp != null) { out.add(c); continue }
             val edges = listOf(a) + inner + listOf(b)
             for (k in 0 until edges.size - 1) {
                 val piece = Clip.from(c.json())

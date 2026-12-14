@@ -71,7 +71,8 @@ object Scene {
             if (t.code != 9 && localMs > len - d / 2) { tCode = t.code; amt = ease((localMs - (len - d / 2)) / (d / 2f)); dir = -1f }
         }
         val kb = if (c.kenBurns) 1f + 0.14f * (localMs.toFloat() / len).coerceIn(0f, 1f) else 1f
-        return Frame(srcAspect ?: c.aspect, outAspect, c.fit, bgCode(c), c.scale * kb, c.ox, c.oy, (c.rot * PI / 180).toFloat(), c.flip, tCode, amt, dir, prev)
+        val k = c.poseAt(localMs)
+        return Frame(srcAspect ?: c.aspect, outAspect, c.fit, bgCode(c), k.scale * kb, k.ox, k.oy, (k.rot * PI / 180).toFloat(), c.flip, tCode, amt, dir, prev)
     }
 
     /**

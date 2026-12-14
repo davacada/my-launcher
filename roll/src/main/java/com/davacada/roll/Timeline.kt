@@ -105,7 +105,9 @@ class Timeline(ctx: Context) : View(ctx) {
     private fun tTrackAt(y: Float) = (0 until tN()).firstOrNull { y >= tTop(it) && y < tTop(it) + tH } ?: -1
     private val a1Top get() = vTop + vH + gap   // no T1 lane: titles are edited from the Text tool
     private fun aTop(i: Int) = a1Top + (i + 1) * (aH + gap)
-    private fun addTop(p: Project) = aTop(p.aTracks.size) + dp(2f)
+    /** Audio tracks shown: none until there's music or a voiceover (A2 appears with the first one). */
+    private fun aN(p: Project) = if (p.audio.isEmpty()) 0 else p.aTracks.size
+    private fun addTop(p: Project) = aTop(aN(p)) + dp(2f)
     private fun contentH(p: Project) = addTop(p) + scrollY + dp(28f)
     private val handleW get() = dp(12f)
     private val midX get() = headW + (width - headW) / 2f
@@ -246,7 +248,7 @@ class Timeline(ctx: Context) : View(ctx) {
         for (k in 0 until tN()) c.drawRect(0f, tTop(k), width.toFloat(), tTop(k) + tH, if (k % 2 == 0) trackBg else trackBg2)
         for (k in 0 until vCount()) c.drawRect(0f, ovTop(k), width.toFloat(), ovTop(k) + vH, if (k % 2 == 0) trackBg2 else trackBg)
         c.drawRect(0f, a1Top, width.toFloat(), a1Top + aH, trackBg)
-        for (i in p.aTracks.indices) c.drawRect(0f, aTop(i), width.toFloat(), aTop(i) + aH, if (i % 2 == 0) trackBg2 else trackBg)
+        for (i in 0 until aN(p)) c.drawRect(0f, aTop(i), width.toFloat(), aTop(i) + aH, if (i % 2 == 0) trackBg2 else trackBg)
 
         // V1 and A1: the clips, and their sound underneath
         var at = 0L
@@ -294,12 +296,11 @@ class Timeline(ctx: Context) : View(ctx) {
             bar(c, x0 + it.startMs * pxPerMs, x0 + it.endMs * pxPerMs, top, aH, if (it.kind == "voice") voiceBg else audioBg,
                 (if (it.kind == "voice") "● " else "♪ ") + it.name, it.id == selectedText) { rr -> drawWave(c, it.uri, it.sourceMs, rr, it.inMs, 1f, it.volume) }
         }
-        if (p.audio.isEmpty()) c.drawText("music and voiceovers", headW + dp(10f), aTop(0) + aH * 0.62f, hint)
 
         // dim what you can't see or hear
         if (p.vHide) c.drawRect(headW, vTop, width.toFloat(), vTop + vH, dim)
         if (!p.clipSound()) c.drawRect(headW, a1Top, width.toFloat(), a1Top + aH, dim)
-        for (i in p.aTracks.indices) if (!p.trackSound(i)) c.drawRect(headW, aTop(i), width.toFloat(), aTop(i) + aH, dim)
+        for (i in 0 until aN(p)) if (!p.trackSound(i)) c.drawRect(headW, aTop(i), width.toFloat(), aTop(i) + aH, dim)
         c.restore()
 
         // ruler (timecode)
@@ -397,7 +398,7 @@ class Timeline(ctx: Context) : View(ctx) {
         var fx = r.left
         while (fx < r.right) {
             if (fx + fw > headW && fx < width) {
-                val srcMs = clip.startMs + ((fx - r.left + fw / 2) / pxPerMs * clip.speed).toLong()
+                val srcMs = clip.startMs + clip.srcAt(((fx - r.left + fw / 2) / pxPerMs).toLong())
                 val key = clip.uri + "@" + (srcMs / 1000)
                 val bm = frames[key]
                 if (bm != null) c.drawBitmap(bm, null, RectF(fx, r.top + strip, fx + fw, r.bottom), null) else load(clip, srcMs / 1000, key)
@@ -409,7 +410,7 @@ class Timeline(ctx: Context) : View(ctx) {
         c.restore()
         rim(c, r, clipPath, videoBg.color)
         if (inked) c.drawRect(r, ink)
-        val tags = listOfNotNull(if (clip.speed != 1f) "${trim(clip.speed)}×" else null, if (clip.kenBurns) "KB" else null, if (clip.fit) "fit" else null)
+        val tags = listOfNotNull(if (clip.ramp != null) "ramp" else if (clip.speed != 1f) "${trim(clip.speed)}×" else null, if (clip.keys.isNotEmpty()) "◆${clip.keys.size}" else null, if (clip.kenBurns) "KB" else null, if (clip.fit) "fit" else null)
         if (tags.isNotEmpty()) {
             val t = tags.joinToString(" "); val tw = badge.measureText(t)
             c.drawRoundRect(r.right - tw - dp(10f), r.bottom - dp(16f), r.right - dp(3f), r.bottom - dp(3f), dp(3f), dp(3f), badgeBg)
@@ -432,11 +433,11 @@ class Timeline(ctx: Context) : View(ctx) {
             return
         }
         body(c, r, audioBg.color, seedOf(r), dp(3f))
-        drawWave(c, clip.uri, clip.sourceMs, RectF(r), clip.startMs, clip.speed, clip.volume)
+        drawWave(c, clip.uri, clip.sourceMs, RectF(r), clip.startMs, clip.speed, clip.volume, clip)
         if (selected >= 0 && project?.clips?.getOrNull(selected) === clip) c.drawRoundRect(r, dp(3f), dp(3f), sel)
     }
 
-    private fun drawWave(c: Canvas, uri: String, sourceMs: Long, rr: RectF, fromMs: Long, speed: Float, vol: Float) {
+    private fun drawWave(c: Canvas, uri: String, sourceMs: Long, rr: RectF, fromMs: Long, speed: Float, vol: Float, clip: Clip? = null) {
         val pk = peaks[uri]
         if (pk == null) { loadPeaks(uri, sourceMs); return }
         c.save(); c.clipRect(rr)
@@ -444,7 +445,7 @@ class Timeline(ctx: Context) : View(ctx) {
         var x = max(rr.left, headW)
         val end = min(rr.right, width.toFloat())
         while (x < end) {
-            val ms = fromMs + ((x - rr.left) / pxPerMs * speed).toLong()
+            val ms = fromMs + (if (clip?.ramp != null) clip.srcAt(((x - rr.left) / pxPerMs).toLong()) else ((x - rr.left) / pxPerMs * speed).toLong())
             val v = (pk.getOrNull((ms / 25).toInt()) ?: 0f) * vol
             val h = min(1f, v) * half
             when (skin) {
@@ -493,7 +494,7 @@ class Timeline(ctx: Context) : View(ctx) {
         row(vTop, vH, listOf("vH" to p.vHide, "vL" to p.vLock))
         for (k in 0 until p.vTracks.size) row(ovTop(k), vH, listOf("o${k}H" to p.vTracks[k].hide, "o${k}L" to p.vTracks[k].lock))
         row(a1Top, aH, listOf("vM" to p.vMute, "vS" to p.vSolo))
-        for (i in p.aTracks.indices) { val t = p.aTracks[i]; row(aTop(i), aH, listOf("a${i}M" to t.mute, "a${i}S" to t.solo, "a${i}L" to t.lock)) }
+        for (i in 0 until aN(p)) { val t = p.aTracks[i]; row(aTop(i), aH, listOf("a${i}M" to t.mute, "a${i}S" to t.solo, "a${i}L" to t.lock)) }
         out.add(Btn(RectF(dp(4f), addTop(p), headW - dp(8f), addTop(p) + dp(20f)), "a+", false))      // add under the audio
         return out
     }
@@ -511,7 +512,7 @@ class Timeline(ctx: Context) : View(ctx) {
         for (k in 0 until fxN()) name("FX${k + 1}", fxTop(k), fxH)
         for (k in 0 until tN()) name("T${k + 1}", tTop(k), tH)
         for (k in 0 until p.vTracks.size) name("V${k + 2}", ovTop(k), vH)
-        for (i in p.aTracks.indices) name("A${i + 2}", aTop(i), aH)
+        for (i in 0 until aN(p)) name("A${i + 2}", aTop(i), aH)
         c.restore()
         for (b in buttons(p)) {
             if (b.key != "v+" && b.rect.bottom < rulerH) continue

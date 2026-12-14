@@ -39,14 +39,69 @@ class Clip(
     var at = 0L; var track = 0; var opacity = 1f
     val endAt get() = at + lengthMs
 
-    /** How long it lasts in the edit (after speed). */
-    val lengthMs get() = ((endMs - startMs) / speed).toLong()
+    /** Keyframes: how the clip is framed at moments of it (edit time from its start); in between it glides. */
+    val keys = ArrayList<Key>()
+    /** A speed ramp: speeds at 6 evenly spaced points of the clip (null = one steady [speed]). */
+    var ramp: FloatArray? = null
+
+    /** How long it lasts in the edit (after speed or the ramp). */
+    val lengthMs get() = ramp?.let { r -> val span = (endMs - startMs).toDouble() / STEPS; stepSpeeds(r).sumOf { span / it }.toLong() } ?: ((endMs - startMs) / speed).toLong()
+
+    /** The ramp as [STEPS] steady pieces (what the preview, export and sound all use, so they agree). */
+    fun stepSpeeds(r: FloatArray = ramp!!): FloatArray = FloatArray(STEPS) { k ->
+        val x = (k + 0.5f) / STEPS * (r.size - 1); val i = x.toInt().coerceAtMost(r.size - 2); val f = x - i
+        (r[i] + (r[i + 1] - r[i]) * f).coerceIn(0.1f, 10f)
+    }
+    /** Source time (ms after [startMs]) shown at [localMs] of edit time into the clip. */
+    fun srcAt(localMs: Long): Long {
+        val r = ramp ?: return (localMs * speed).toLong()
+        val span = (endMs - startMs).toDouble() / STEPS; var left = localMs.toDouble(); var src = 0.0
+        for (sp in stepSpeeds(r)) { val len = span / sp; if (left <= len) return (src + left * sp).toLong(); left -= len; src += span }
+        return (endMs - startMs)
+    }
+    /** Edit time into the clip where source time [srcOff] (ms after [startMs]) shows. */
+    fun localAt(srcOff: Long): Long {
+        val r = ramp ?: return (srcOff / speed).toLong()
+        val span = (endMs - startMs).toDouble() / STEPS; var left = srcOff.toDouble(); var t = 0.0
+        for (sp in stepSpeeds(r)) { if (left <= span) return (t + left / sp).toLong(); left -= span; t += span / sp }
+        return t.toLong()
+    }
+    /** Playback speed at source time [srcOff]. */
+    fun speedAtSrc(srcOff: Long): Float {
+        val r = ramp ?: return speed
+        val k = ((srcOff.toDouble() / (endMs - startMs).coerceAtLeast(1)) * STEPS).toInt().coerceIn(0, STEPS - 1)
+        return stepSpeeds(r)[k]
+    }
+    /** Keeps the ramp's shape when only part of the clip [fromSrc, toSrc) (ms after [startMs]) is kept. */
+    fun subRamp(fromSrc: Long, toSrc: Long): FloatArray? {
+        val r = ramp ?: return null; val d = (endMs - startMs).toFloat().coerceAtLeast(1f)
+        return FloatArray(r.size) { k -> val src = fromSrc + (toSrc - fromSrc) * k / (r.size - 1f); speedAtSrc(src.toLong().coerceAtMost((d - 1).toLong())) }
+    }
+
+    /** Framing at [localMs] of the clip: keyframes if it has them, else its steady framing. */
+    fun poseAt(localMs: Long): Key {
+        if (keys.isEmpty()) return Key(0, scale, ox, oy, rot, opacity)
+        val ks = keys.sortedBy { it.t }
+        if (localMs <= ks.first().t) return ks.first()
+        if (localMs >= ks.last().t) return ks.last()
+        val b = ks.indexOfFirst { it.t > localMs }; val a = ks[b - 1]; val z = ks[b]
+        val f = ((localMs - a.t).toFloat() / (z.t - a.t).coerceAtLeast(1)).let { it * it * (3 - 2 * it) }   // ease in and out
+        fun l(x: Float, y: Float) = x + (y - x) * f
+        return Key(localMs, l(a.scale, z.scale), l(a.ox, z.ox), l(a.oy, z.oy), l(a.rot, z.rot), l(a.op, z.op))
+    }
+    /** Puts the current framing into a keyframe at [localMs] (replacing one within 120 ms). */
+    fun setKey(localMs: Long) {
+        keys.removeAll { kotlin.math.abs(it.t - localMs) < 120 }
+        keys.add(Key(localMs, scale, ox, oy, rot, opacity)); keys.sortBy { it.t }
+    }
+    fun keyNear(localMs: Long) = keys.firstOrNull { kotlin.math.abs(it.t - localMs) < 120 }
     val aspect get() = if (w > 0 && h > 0) w.toFloat() / h else 16f / 9f
 
     fun json(): JSONObject = JSONObject().put("u", uri).put("src", sourceMs).put("s", startMs).put("e", endMs)
         .put("sp", speed.toDouble()).put("v", volume.toDouble()).put("w", w).put("h", h).put("id", id)
         .put("fit", fit).put("bg", bg).put("sc", scale.toDouble()).put("ox", ox.toDouble()).put("oy", oy.toDouble()).put("rot", rot.toDouble())
         .put("fl", flip).put("kb", kenBurns).put("tr", trans).put("trm", transMs).put("still", still).put("at", at).put("trk", track).put("op", opacity.toDouble()).apply { revOf?.let { put("rev", it) } }
+        .apply { if (keys.isNotEmpty()) put("keys", JSONArray().apply { keys.forEach { put(it.json()) } }); ramp?.let { r -> put("ramp", JSONArray().apply { r.forEach { put(it.toDouble()) } }) } }
 
     fun copy() = from(json().put("id", UUID.randomUUID().toString()))
     fun framingFrom(o: Clip) { fit = o.fit; bg = o.bg; scale = o.scale; ox = o.ox; oy = o.oy; rot = o.rot; flip = o.flip }
@@ -59,7 +114,28 @@ class Clip(
             flip = o.optBoolean("fl"); kenBurns = o.optBoolean("kb"); trans = o.optString("tr", "none"); transMs = o.optLong("trm", 500L)
             still = o.optString("still", ""); revOf = if (o.has("rev")) o.optString("rev") else null
             at = o.optLong("at"); track = o.optInt("trk"); opacity = o.optDouble("op", 1.0).toFloat()
+            o.optJSONArray("keys")?.let { a -> for (k in 0 until a.length()) keys.add(Key.from(a.getJSONObject(k))) }
+            o.optJSONArray("ramp")?.let { a -> ramp = FloatArray(a.length()) { a.optDouble(it, 1.0).toFloat() } }
         }
+        const val STEPS = 24
+        /** Ready-made speed ramps (6 points each). */
+        val RAMPS = listOf(
+            "Montage" to floatArrayOf(2f, 2f, 0.5f, 0.5f, 2f, 2f),
+            "Hero" to floatArrayOf(1f, 1f, 0.2f, 0.2f, 1f, 1f),
+            "Bullet" to floatArrayOf(1.5f, 0.35f, 0.15f, 0.15f, 0.35f, 1.5f),
+            "Jump cut" to floatArrayOf(1f, 1f, 4f, 4f, 1f, 1f),
+            "Flash in" to floatArrayOf(5f, 3f, 1f, 1f, 1f, 1f),
+            "Flash out" to floatArrayOf(1f, 1f, 1f, 1f, 3f, 5f),
+            "Slow end" to floatArrayOf(1f, 1f, 1f, 0.6f, 0.3f, 0.2f),
+        )
+    }
+}
+
+/** A keyframe: framing at time [t] (ms into the clip, edit time). */
+class Key(var t: Long, var scale: Float, var ox: Float, var oy: Float, var rot: Float, var op: Float) {
+    fun json(): JSONObject = JSONObject().put("t", t).put("s", scale.toDouble()).put("x", ox.toDouble()).put("y", oy.toDouble()).put("r", rot.toDouble()).put("o", op.toDouble())
+    companion object {
+        fun from(o: JSONObject) = Key(o.optLong("t"), o.optDouble("s", 1.0).toFloat(), o.optDouble("x", 0.0).toFloat(), o.optDouble("y", 0.0).toFloat(), o.optDouble("r", 0.0).toFloat(), o.optDouble("o", 1.0).toFloat())
     }
 }
 

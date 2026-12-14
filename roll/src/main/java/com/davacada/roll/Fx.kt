@@ -354,3 +354,38 @@ class EqView(ctx: android.content.Context, private val eq: FloatArray, private v
         return true
     }
 }
+
+/** A speed ramp: six points, 0.1× at the bottom, 10× at the top (log scale), a smooth line through them. */
+class RampView(ctx: android.content.Context, private val r: FloatArray, private val done: () -> Unit) : android.view.View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val grid = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = com.davacada.roll.Themes.alpha(com.davacada.roll.C.TEXT, 0.12f); strokeWidth = d }
+    private val curve = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = com.davacada.roll.C.AMBER; strokeWidth = 2.4f * d; style = android.graphics.Paint.Style.STROKE }
+    private val knob = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = com.davacada.roll.C.TEXT }
+    private val lab = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = com.davacada.roll.C.SUB; textSize = 10.5f * d; typeface = android.graphics.Typeface.MONOSPACE }
+    private val num = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = com.davacada.roll.C.AMBER; textSize = 11f * d; textAlign = android.graphics.Paint.Align.CENTER; typeface = android.graphics.Typeface.MONOSPACE }
+    private var drag = -1
+    private val top get() = 20f * d
+    private val bot get() = height - 10f * d
+    private fun x(i: Int) = 34f * d + i * (width - 48f * d) / (r.size - 1)
+    private fun y(v: Float) = top + (bot - top) * (1f - ((ln(v.coerceIn(0.1f, 10f).toDouble()) - ln(0.1)) / (ln(10.0) - ln(0.1))).toFloat())
+    private fun v(yy: Float): Float { val f = 1f - ((yy - top) / (bot - top)).coerceIn(0f, 1f); return Math.exp(ln(0.1) + f * (ln(10.0) - ln(0.1))).toFloat() }
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (180 * d).toInt())
+    override fun onDraw(c: android.graphics.Canvas) {
+        for ((v, t) in listOf(10f to "10×", 2f to "2×", 1f to "1×", 0.5f to ".5×", 0.1f to ".1×")) { c.drawLine(x(0), y(v), x(r.size - 1), y(v), grid); c.drawText(t, 2f * d, y(v) + 4 * d, lab) }
+        val path = android.graphics.Path(); path.moveTo(x(0), y(r[0]))
+        for (i in 1 until r.size) { val mx = (x(i - 1) + x(i)) / 2; path.cubicTo(mx, y(r[i - 1]), mx, y(r[i]), x(i), y(r[i])) }
+        c.drawPath(path, curve)
+        for (i in r.indices) {
+            c.drawCircle(x(i), y(r[i]), (if (i == drag) 10f else 7f) * d, knob)
+            if (i == drag) c.drawText("%.2f×".format(r[i]), x(i), top - 6 * d, num)
+        }
+    }
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { drag = r.indices.minByOrNull { abs(x(it) - e.x) } ?: -1; parent?.requestDisallowInterceptTouchEvent(true) }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { drag = -1; invalidate(); done(); return true }
+        }
+        if (drag >= 0) { var nv = v(e.y); if (abs(nv - 1f) < 0.06f) nv = 1f; r[drag] = (nv * 100).toInt() / 100f; invalidate() }
+        return true
+    }
+}
