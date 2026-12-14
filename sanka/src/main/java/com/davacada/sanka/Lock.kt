@@ -59,7 +59,7 @@ class CircuitLock(ctx: Context) : View(ctx) {
     private val hot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1.5f); color = ORANGE }
     private val hotGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(5f); color = ORANGE; maskFilter = BlurMaskFilter(dp(4f), BlurMaskFilter.Blur.NORMAL) }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val digitP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(15f); color = INK; typeface = android.graphics.Typeface.MONOSPACE; textAlign = Paint.Align.RIGHT }
+    private val digitP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(17f); color = INK; typeface = android.graphics.Typeface.MONOSPACE; textAlign = Paint.Align.RIGHT }
     private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(11f); color = INK; typeface = android.graphics.Typeface.MONOSPACE; alpha = 110; letterSpacing = 0.1f }
     private val via = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -98,14 +98,15 @@ class CircuitLock(ctx: Context) : View(ctx) {
         while (true) {
             val r = dp(11f) + k * dp(9.5f)
             if (r > far) break
-            val cy = py - k * dp(2.6f); val cx = px + k * dp(0.6f)
+            val cy = py - k * dp(1.8f); val cx = px + k * dp(0.3f)
             val path = Path()
             val steps = 120
             for (s in 0..steps) {
                 val a = s.toFloat() / steps * (2 * Math.PI).toFloat()
-                val w = 1f + 0.045f * kotlin.math.sin(3 * a + k * 0.7f) + 0.025f * kotlin.math.sin(7 * a + k * 1.3f)
-                val x = cx + kotlin.math.cos(a) * r * 0.74f * w
-                val y = cy + kotlin.math.sin(a) * r * 1.02f * w
+                // the wobble stays a few dp whatever the size, so neighbouring ridges never cross
+                val wob = dp(2.2f) * kotlin.math.sin(3 * a + k * 0.7f) + dp(1.2f) * kotlin.math.sin(7 * a + k * 1.3f)
+                val x = cx + kotlin.math.cos(a) * (r * 0.74f + wob)
+                val y = cy + kotlin.math.sin(a) * (r * 1.02f + wob)
                 if (s == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             path.close(); rings.add(path); k++
@@ -121,9 +122,9 @@ class CircuitLock(ctx: Context) : View(ctx) {
         val reach = lit * n          // how many ridges are lit
         for ((i, path) in rings.withIndex()) {
             // plain ridges fade out towards the edges
-            ridge.alpha = (46 - i * 0.9f).toInt().coerceIn(14, 46)
-            if (red > 0f) ridge.color = blend(INK, 0xFFFF4A4A.toInt(), red) else ridge.color = INK
-            ridge.alpha = if (red > 0f) (ridge.alpha + red * 120).toInt().coerceAtMost(255) else ridge.alpha
+            ridge.color = if (red > 0f) blend(INK, 0xFFFF4A4A.toInt(), red) else INK
+            val base = (42 - i * 0.8f).coerceIn(12f, 42f)
+            ridge.alpha = (base + red * 120).toInt().coerceAtMost(255)
             c.drawPath(path, ridge)
             // lit: from the centre out; at rest, the first two ridges breathe
             val heat = when {
@@ -143,7 +144,7 @@ class CircuitLock(ctx: Context) : View(ctx) {
         // the digits: a thin column on the right
         if (numbers) for (i in 0 until 10) {
             val y = dotY[i]
-            var col = INK; var a = 190
+            var col = INK; var a = 225
             if (i == pressed && pressAlpha > 0f) { col = blend(INK, ORANGE, pressAlpha); a = 255 }
             if (lit >= 0.98f) col = ORANGE
             if (red > 0f) col = blend(col, 0xFFFF4A4A.toInt(), red)
