@@ -2229,7 +2229,7 @@ class RollActivity : Activity() {
         snapshot()
         val at = p.startOf(i)
         val free = p.aTracks.indices.firstOrNull { k -> p.audio.none { it.track == k && it.startMs < at + c.lengthMs && it.endMs > at } }
-            ?: run { p.aTracks.add(Track()); p.aTracks.size - 1 }
+            ?: run { p.aTracks.add(Project.Track()); p.aTracks.size - 1 }
         val a = AudioItem(c.uri, "Sound · clip ${i + 1}", "clip", at, c.startMs, c.lengthMs, c.sourceMs).apply { volume = c.volume; track = free }
         p.audio.add(a); c.detached = true; c.detachedId = a.id; c.volume = 0f
         store.save(p); clipParams(); bedKey = ""; refreshSoundtrack(); timeline?.invalidate(); audioPanel()
