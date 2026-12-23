@@ -15,7 +15,11 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -70,6 +74,9 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
     private lateinit var timecode: TextView
     private lateinit var recDot: View
     private lateinit var remainingCell: Cell
+    private lateinit var heatCell: Cell
+    private lateinit var checkBar: LinearLayout
+    private lateinit var checkText: TextView
     private lateinit var hist: HistogramView
     private lateinit var meter: AudioMeterView
     private lateinit var afButton: TextView
@@ -94,17 +101,22 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("camera", MODE_PRIVATE)
+        PhoneCheck.init(this)
         engine = CamEngine(this, this)
         remote = sharedRemote?.also { it.listener = this } ?: BmdRemote(applicationContext, this).also { sharedRemote = it }
         loadSettings()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         immersive()
         setContentView(buildUi())
+        // test hook: adb shell am start ... --ez check true
+        if (intent.getBooleanExtra("check", false)) main.postDelayed({ startCheck() }, 5000)
     }
 
     override fun onResume() {
         super.onResume()
         immersive()
+        try { power.addThermalStatusListener(mainExecutor, thermalListener) } catch (e: Exception) { }
+        main.removeCallbacks(heatTick); main.post(heatTick)
         main.removeCallbacks(analyser)
         main.postDelayed(analyser, 300)
         if (!hasPermissions()) {
@@ -139,6 +151,9 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
     }
 
     override fun onPause() {
+        if (checking) stopCheck(null, reopen = false)
+        try { power.removeThermalStatusListener(thermalListener) } catch (e: Exception) { }
+        main.removeCallbacks(heatTick)
         remote.stopScan()
         main.removeCallbacks(analyser)
         saveSettings()
@@ -318,6 +333,9 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         }
         tcBox.addView(timecode)
         row2.addView(tcBox, LinearLayout.LayoutParams(0, dp(if (portrait) 36 else 44), 1f))
+        heatCell = Cell("HEAT", null).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.END }
+        heatCell.labelView.gravity = Gravity.END; heatCell.valueView.gravity = Gravity.END
+        row2.addView(heatCell, LinearLayout.LayoutParams(-2, dp(if (portrait) 36 else 44)))
         remainingCell = Cell("REMAINING", null).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.END }
         remainingCell.labelView.gravity = Gravity.END; remainingCell.valueView.gravity = Gravity.END
         row2.addView(remainingCell, LinearLayout.LayoutParams(-2, dp(if (portrait) 36 else 44)))
@@ -498,6 +516,21 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         }
         root.addView(toast, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = dp(if (portrait) 104 else 64) })
 
+        // "Check this phone" progress, with a STOP button.
+        checkBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = glass(0xE0, dpf(16f)); setPadding(dp(14), dp(8), dp(8), dp(8)); visibility = View.GONE
+            isClickable = true
+        }
+        checkText = TextView(this).apply { setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); maxWidth = dp(300) }
+        checkBar.addView(checkText)
+        checkBar.addView(TextView(this).apply {
+            text = "STOP"; setTypeface(Typeface.DEFAULT_BOLD); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(0xFF0D1117.toInt()); background = pill(Color.WHITE, dpf(12f)); setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { stopCheck("Check stopped. Results so far are kept; tap CHECK in (i) to carry on.") }
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
+        root.addView(checkBar, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM).apply { bottomMargin = dp(if (portrait) 190 else 24) })
+
         // Front-camera lights: a white ring round the picture for video (under the controls),
         // and a full white screen for a photo flash (over everything).
         ringLight = View(this).apply {
@@ -635,11 +668,13 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
     // ------------------------------------------------------------------ actions
 
     private fun busy(): Boolean {
+        if (checking) { say("The phone check is running. Tap STOP first."); return true }
         if (engine.recording) { say("Stop recording first."); return true }
         return false
     }
 
     private fun shutter() {
+        if (checking) { say("The phone check is running. Tap STOP first."); return }
         if (remote.connected) { remote.toggleRecord(); return }
         val s = engine.settings
         if (!s.video) {
@@ -976,7 +1011,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         val c = engine.caps ?: return
         val s = engine.settings
         showPanel(resCell, "RESOLUTION", c.resolutions.map { r ->
-            Opt(r.label, r.size == s.res?.size) {
+            Opt(r.label, r.size == s.res?.size, Caps.FPS.any { c.plan(r.size, it) != null }) {
                 s.res = r; engine.pickDefaults(); engine.reconfigure()
             }
         }, "8K and 4K record as H.265 where the phone allows it, otherwise H.264. Only resolutions this lens can record are listed.")
@@ -1096,8 +1131,11 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
             showPanel(lensColumn, "DIAGNOSTICS", emptyList(), engine.debugLog().ifEmpty { "Nothing logged yet." }); return
         })
         val l = lenses.getOrNull(lensIdx)
-        showPanel(lensColumn, "WHAT THIS LENS CAN DO" + (l?.let { " · ${it.label}" } ?: ""), emptyList(),
-            Caps.nativeSummary + "\n" + c.describe() + "\n\nDIAGNOSTICS (safe mode ${engine.safeLevel})\n" + engine.debugLog())
+        val checkOpts = listOf(
+            Opt("CHECK", false) { startCheck() },
+            Opt("CLEAR", false) { PhoneCheck.clear(); engine.pickDefaults(); say("Check results cleared: the menus show everything the phone says it can do.") })
+        showPanel(lensColumn, "WHAT THIS LENS CAN DO" + (l?.let { " · ${it.label}" } ?: ""), checkOpts,
+            checkSummary() + "\n\n" + Caps.nativeSummary + "\n" + c.describe() + "\n\nDIAGNOSTICS (safe mode ${engine.safeLevel})\n" + engine.debugLog())
         // place it on the left, next to the toggles
         (panel as? FrameLayout)?.getChildAt(0)?.let { card ->
             (card.layoutParams as FrameLayout.LayoutParams).leftMargin = dp(70)
@@ -1108,6 +1146,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
     // ------------------------------------------------------------------ engine callbacks
 
     override fun onReady(highSpeed: Boolean, analysis: Boolean) {
+        if (checking) checkReady()
         highSpeedNow = highSpeed
         updateTransform()
         renderAll()
@@ -1127,12 +1166,13 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
     }
 
     override fun onRecording(recording: Boolean) {
+        if (checking && recording) { main.removeCallbacks(stopTest); main.postDelayed(stopTest, 2300) }
         recordButton.recording = recording
         recDot.visibility = if (recording) View.VISIBLE else View.INVISIBLE
         timecode.setTextColor(if (recording) 0xFFFF6B61.toInt() else Color.WHITE)
         if (recording) { recStart = System.nanoTime(); main.post(ticker) } else { main.removeCallbacks(ticker); meter.level = 0f }
         // Don't let the screen turn mid-clip: that would restart the camera.
-        requestedOrientation = if (recording) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        requestedOrientation = if (recording || checking) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
             else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
         renderAll()
     }
@@ -1159,10 +1199,22 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         renderRemaining()
     }
 
-    override fun onProblem(message: String) { say(message) }
+    override fun onProblem(message: String) {
+        if (checking) { if (checkStage == 1) failCombo("camera refused it"); return }
+        say(message)
+    }
 
     /** A lens refused to open: drop back to the main camera and explain in plain words. */
     override fun onOpenFailed(lens: Lens, error: Int) {
+        if (checking) {
+            // Skip this camera for now (not saved: it may just be busy) and go on with the next one.
+            main.removeCallbacks(checkTimeout)
+            checkQueue.removeAll { it.lens.id == lens.id }
+            checkSkipped.add(lensName(lens))
+            lastOk = false
+            main.postDelayed({ nextCombo() }, 500)
+            return
+        }
         val mainIdx = lenses.indexOfFirst { it.isMain }
         val reason = when (error) {
             CameraDevice.StateCallback.ERROR_CAMERA_IN_USE, CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE ->
@@ -1182,6 +1234,220 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
             return
         }
         say(reason ?: "The camera couldn't be opened (code $error). Tap (i) to see what happened.")
+    }
+
+    // ------------------------------------------------------------------ heat
+
+    private val power by lazy { getSystemService(PowerManager::class.java) }
+    private var heatWarned = 0
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { main.post { checkHeat() } }
+    private val heatTick = object : Runnable {
+        override fun run() { checkHeat(); main.postDelayed(this, 2000) }
+    }
+
+    /**
+     * Reads Android's thermal status (and, on Android 11+, how close the phone is to throttling in the next
+     * 20 seconds) plus the battery temperature. Warns while recording, and stops the take cleanly before
+     * Android would cut the camera off, so the file is kept.
+     */
+    private fun checkHeat() {
+        val status = try { power.currentThermalStatus } catch (e: Exception) { 0 }
+        val head = if (Build.VERSION.SDK_INT >= 30) try { power.getThermalHeadroom(20) } catch (e: Exception) { Float.NaN } else Float.NaN
+        val temp = try {
+            registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
+        } catch (e: Exception) { -1 }
+        val level = when {
+            status >= PowerManager.THERMAL_STATUS_CRITICAL -> 3
+            status >= PowerManager.THERMAL_STATUS_SEVERE || (!head.isNaN() && head >= 0.95f) -> 2
+            status >= PowerManager.THERMAL_STATUS_MODERATE || (!head.isNaN() && head >= 0.8f) -> 1
+            else -> 0
+        }
+        val word = arrayOf("OK", "WARM", "HOT", "TOO HOT")[level]
+        heatCell.set(if (temp > 0) "${temp / 10}° $word" else word)
+        heatCell.valueView.setTextColor(intArrayOf(Color.WHITE, 0xFFFFB340.toInt(), 0xFFFF6B61.toInt(), 0xFFFF3B30.toInt())[level])
+        if (checking) {
+            if (level >= 2) stopCheck("The phone got hot, so the check paused. Let it cool, then tap CHECK in (i): it carries on where it stopped.")
+            return
+        }
+        if (!engine.recording) { if (level == 0) heatWarned = 0; return }
+        if (level >= 3) {
+            engine.stopRecording(); heatWarned = 3
+            say("Recording stopped and saved: the phone is too hot. Let it cool, or use a lower frame rate or resolution.")
+            return
+        }
+        if (level > heatWarned) {
+            heatWarned = level
+            say(if (level == 2) "The phone is hot. If it gets hotter, the take will be stopped and saved before Android cuts it off."
+                else "The phone is getting warm. A lower frame rate or resolution keeps it cooler.")
+        }
+    }
+
+    // ------------------------------------------------------------------ phone check
+
+    /** One thing to test: a camera at a resolution and frame rate. [idx] is its lens button. */
+    private class Combo(val idx: Int, val lens: Lens, val res: Res, val fps: Int)
+
+    private var checking = false
+    private var checkQueue = ArrayDeque<Combo>()
+    private var checkTotal = 0
+    private var checkDone = 0
+    private var checkFailed = 0
+    private var checkSkipped = LinkedHashSet<String>()
+    private var cur: Combo? = null
+    private var checkStage = 0          // 1 = waiting for the camera, 2 = recording the test clip
+    private var lastOk = false
+    private var savedState: List<Any?>? = null
+    private val checkFile by lazy { java.io.File(cacheDir, "check.mp4") }
+    private val checkTimeout = Runnable { if (engine.recording) engine.stopRecording() else failCombo("didn't start") }
+    private val stopTest = Runnable { if (checking && engine.recording) engine.stopRecording() }
+
+    private fun lensName(l: Lens) = if (l.front) "front camera" else "${l.mm} mm"
+
+    /** Every real camera once, using its own (un-zoomed) view. */
+    private fun cameras(): List<Pair<Int, Lens>> = lenses.withIndex()
+        .filter { it.value.available }
+        .groupBy { it.value.id }
+        .map { (_, ls) -> ls.minByOrNull { kotlin.math.abs(it.value.ratio - 1f) }!!.let { it.index to it.value } }
+
+    private fun startCheck() {
+        if (engine.recording) { say("Stop recording first."); return }
+        if (remote.connected) { say("Disconnect the Blackmagic camera first."); return }
+        if (texture.surfaceTexture == null) return
+        val q = ArrayDeque<Combo>()
+        cameras().forEach { (i, l) ->
+            val c = Caps(l.chars, l.id)
+            c.resolutions.forEach { r ->
+                Caps.FPS.forEach { f -> if (c.nativePlan(r.size, f) != null && PhoneCheck.result(l.id, r.size, f) == null) q.add(Combo(i, l, r, f)) }
+            }
+        }
+        if (q.isEmpty()) { say("Everything has been checked. Tap CLEAR in (i) to check again from the start."); return }
+        val s = engine.settings
+        savedState = listOf(lensIdx, s.res, s.fps, s.slowMo, s.video)
+        s.video = true
+        checking = true; checkQueue = q; checkTotal = q.size; checkDone = 0; checkFailed = 0; checkSkipped.clear()
+        cur = null; lastOk = false
+        engine.onTestDone = { ok -> onTestClip(ok) }
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        checkBar.visibility = View.VISIBLE
+        say("Checking $checkTotal settings, about ${(checkTotal * 6 + 59) / 60} min. Keep the phone still; the test clips aren't saved.")
+        nextCombo()
+    }
+
+    private fun nextCombo() {
+        if (!checking) return
+        val c = checkQueue.removeFirstOrNull() ?: run { finishCheck(); return }
+        val prev = cur
+        cur = c
+        checkText.text = "Checking ${checkDone + 1} of $checkTotal\n${lensName(c.lens)} · ${c.res.label} · ${c.fps} fps"
+        val s = engine.settings
+        s.res = c.res; s.fps = c.fps; s.slowMo = false
+        engine.testFile = null
+        engine.resetSafe()
+        checkStage = 1
+        main.removeCallbacks(checkTimeout); main.postDelayed(checkTimeout, 10_000)
+        val st = texture.surfaceTexture ?: run { stopCheck("The preview went away, so the check stopped."); return }
+        if (prev != null && prev.lens.id == c.lens.id && lastOk) engine.reconfigure()
+        else { lensIdx = c.idx; renderLenses(); engine.reopen(c.lens, st) }
+    }
+
+    private fun checkReady() {
+        val c = cur ?: return
+        if (checkStage != 1) return
+        // Ignore a session left over from the previous test.
+        if (engine.sessionKey != "${c.lens.id}:${c.res.size.width}x${c.res.size.height}:${c.fps}") return
+        checkStage = 2
+        main.removeCallbacks(checkTimeout); main.postDelayed(checkTimeout, 10_000)
+        checkFile.delete()
+        main.postDelayed({
+            if (!checking || cur !== c) return@postDelayed
+            engine.testFile = checkFile
+            engine.startRecording()
+        }, 500)
+    }
+
+    private fun onTestClip(ok: Boolean) {
+        val c = cur ?: return
+        if (!checking) return
+        main.removeCallbacks(checkTimeout); main.removeCallbacks(stopTest)
+        checkStage = 0
+        Thread {
+            val v = if (ok) PhoneCheck.analyse(checkFile, c.fps) else PhoneCheck.Verdict(false, "recording failed")
+            checkFile.delete()
+            main.post {
+                if (!checking || cur !== c) return@post
+                record(c, v.ok, v.note)
+                main.postDelayed({ nextCombo() }, 300)
+            }
+        }.start()
+    }
+
+    private fun failCombo(note: String) {
+        val c = cur ?: return
+        if (!checking || checkStage == 0) return
+        main.removeCallbacks(checkTimeout); main.removeCallbacks(stopTest)
+        checkStage = 0
+        engine.testFile = null
+        record(c, false, note)
+        main.postDelayed({ nextCombo() }, 600)
+    }
+
+    private fun record(c: Combo, ok: Boolean, note: String) {
+        PhoneCheck.save(c.lens.id, c.res.size, c.fps, ok, note)
+        lastOk = ok
+        checkDone++
+        if (!ok) checkFailed++
+    }
+
+    private fun stopCheck(msg: String?, reopen: Boolean = true) {
+        if (!checking) return
+        checking = false
+        checkStage = 0
+        main.removeCallbacks(checkTimeout); main.removeCallbacks(stopTest)
+        engine.onTestDone = null
+        engine.testFile = null
+        if (engine.recording) engine.stopRecording()
+        checkFile.delete()
+        checkBar.visibility = View.GONE
+        savedState?.let { st ->
+            val s = engine.settings
+            lensIdx = (st[0] as Int).coerceIn(0, (lenses.size - 1).coerceAtLeast(0))
+            s.res = st[1] as Res?; s.fps = st[2] as Int; s.slowMo = st[3] as Boolean; s.video = st[4] as Boolean
+        }
+        savedState = null
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        engine.resetSafe()
+        if (reopen) {
+            texture.surfaceTexture?.let { st -> lenses.getOrNull(lensIdx)?.let { engine.reopen(it, st) } }
+            renderLenses(); renderAll()
+        }
+        msg?.let { say(it) }
+    }
+
+    private fun finishCheck() {
+        val failed = checkFailed
+        val skipped = checkSkipped.toList()
+        stopCheck(null)
+        say("Phone check done: ${checkDone - failed} work" + (if (failed > 0) ", $failed didn't and are now hidden from the menus" else "") +
+            (if (skipped.isNotEmpty()) ". Couldn't open: ${skipped.joinToString()}" else "") + ". Details in (i).")
+    }
+
+    private fun checkSummary(): String {
+        if (PhoneCheck.count() == 0) return "PHONE CHECK\nNot run yet. CHECK records 2 seconds at every resolution and frame rate on each camera " +
+            "(a few minutes; keep the phone still and cool). Anything that doesn't really record at the speed it promises is then hidden from the menus. " +
+            "CLEAR forgets the results."
+        val sb = StringBuilder("PHONE CHECK · " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(PhoneCheck.lastRun())) + "\n")
+        cameras().forEach { (_, l) ->
+            val c = Caps(l.chars, l.id)
+            val lines = c.resolutions.mapNotNull { r ->
+                val ok = Caps.FPS.filter { PhoneCheck.result(l.id, r.size, it) == true }
+                val bad = Caps.FPS.filter { PhoneCheck.result(l.id, r.size, it) == false }
+                if (ok.isEmpty() && bad.isEmpty()) null
+                else "  ${r.label}: " + (if (ok.isEmpty()) "nothing works" else ok.joinToString(" ") + " fps") +
+                    (if (bad.isEmpty()) "" else "   ✗ " + bad.joinToString(", ") { "$it (${PhoneCheck.note(l.id, r.size, it)})" })
+            }
+            if (lines.isNotEmpty()) sb.append(if (l.front) "Front camera" else "${l.mm} mm camera").append('\n').append(lines.joinToString("\n")).append('\n')
+        }
+        return sb.toString().trimEnd()
     }
 
     // ------------------------------------------------------------------ settings

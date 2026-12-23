@@ -46,7 +46,7 @@ class Lens(
 }
 
 /** Everything one camera can do, read from Android's camera characteristics. */
-class Caps(val chars: CameraCharacteristics) {
+class Caps(val chars: CameraCharacteristics, val id: String = "") {
     private val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
     private val capabilities = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
 
@@ -107,6 +107,13 @@ class Caps(val chars: CameraCharacteristics) {
 
     /** How a given resolution + frame rate would be recorded, or null if it can't be. */
     fun plan(size: Size, fps: Int): Plan? {
+        val p = nativePlan(size, fps) ?: return null
+        // "Check this phone" found this one doesn't really work: hide it.
+        return if (PhoneCheck.result(id, size, fps) == false) null else p
+    }
+
+    /** What the phone says it can do, before any check. */
+    fun nativePlan(size: Size, fps: Int): Plan? {
         val normalOk = fps <= maxNormalFps(size) && (aeSupports(fps) || manualSensor) && Encoders.best(size, fps) != null
         if (normalOk) return Plan(highSpeed = false, aeLocked = aeSupports(fps))
         // The camera's own slow-motion mode: encoders often under-report what they manage here, so only require the size.

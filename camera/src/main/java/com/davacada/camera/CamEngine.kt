@@ -124,6 +124,23 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
         }
     }
 
+    /** When set, the next recording is a silent test clip written here ("Check this phone"). */
+    var testFile: File? = null
+    var onTestDone: ((Boolean) -> Unit)? = null
+    /** What the running session records: "lensId:WxH:fps", or "" when none. */
+    private var recIsTest = false
+    @Volatile var sessionKey = ""
+        private set
+
+    /** Back to the normal setup (after the safe-mode ladder stepped down). */
+    fun resetSafe() { bg?.post { safeLevel = 0; openRetries = 0 } }
+
+    /** Closes the camera and opens it again from scratch. */
+    fun reopen(lens: Lens, surfaceTexture: SurfaceTexture) {
+        bg?.post { closeCamera(); sessionKey = "" }
+        open(lens, surfaceTexture)
+    }
+
     fun debugLog(): String = synchronized(logLines) { logLines.joinToString("\n") }
 
     // auto-exposure we run ourselves when the camera's own can't (fixed 24/25 fps, one manual value)
@@ -160,7 +177,7 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
         h.post {
             val sameDevice = device != null && this.lens?.id == lens.id
             this.lens = lens
-            caps = Caps(lens.chars)
+            caps = Caps(lens.chars, lens.id)
             texture = surfaceTexture
             pickDefaults()
             if (sameDevice) {
@@ -234,8 +251,10 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
     fun pickDefaults() {
         val c = caps ?: return
         val s = settings
-        if (s.res == null || c.resolutions.none { it.size == s.res!!.size }) {
-            s.res = c.resolutions.firstOrNull { it.label == "4K" } ?: c.resolutions.firstOrNull()
+        // Skip resolutions where the phone check found no frame rate that works.
+        val usable = c.resolutions.filter { r -> Caps.FPS.any { c.plan(r.size, it) != null } }.ifEmpty { c.resolutions }
+        if (s.res == null || usable.none { it.size == s.res!!.size }) {
+            s.res = usable.firstOrNull { it.label == "4K" } ?: usable.firstOrNull()
         }
         val r = s.res ?: return
         if (s.slowMo && (s.fps < 100 || c.plan(r.size, s.fps) == null)) s.slowMo = false
@@ -252,6 +271,7 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
         val c = caps ?: return
         val tex = texture ?: return
         val token = ++configToken
+        sessionKey = ""
         try { session?.close() } catch (e: Exception) { }
         session = null
         releaseSurfaces()
@@ -328,6 +348,7 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
                     if (token != configToken) { sess.close(); return }
                     session = sess
                     log("session ready")
+                    sessionKey = if (s.video && res != null) "${lens?.id}:${res.size.width}x${res.size.height}:${s.fps}" else ""
                     if (!aeLocked || s.iso != null || s.shutterAngle != null) seedSoftAe()
                     repeat()
                     pendingStart?.let { r ->
@@ -647,10 +668,12 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
             val deferred = safeLevel >= 2
             val surface = if (deferred) null else (recSurface ?: return@post)
             val mime = Encoders.best(res.size, settings.fps) ?: Encoders.best(res.size, 30) ?: return@post
-            val slow = settings.slowMo
+            val test = testFile
+            val slow = settings.slowMo || test != null
             try {
                 if (slow) {
-                    val tmp = java.io.File(ctx.cacheDir, "slowmo_${System.currentTimeMillis()}.mp4")
+                    recIsTest = test != null; testFile = null
+                    val tmp = test ?: java.io.File(ctx.cacheDir, "slowmo_${System.currentTimeMillis()}.mp4")
                     val r = newRecorder()
                     setupRecorder(r, surface, res.size, settings.fps, mime, withAudio = false) { setOutputFile(tmp.absolutePath) }
                     r.prepare()
@@ -699,6 +722,7 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
         recPfd?.close(); recPfd = null
         recUri?.let { ctx.contentResolver.delete(it, null, null) }; recUri = null
         recTmp?.delete(); recTmp = null
+        if (recIsTest) { recIsTest = false; onTestDone?.let { cb -> main.post { cb(false) } } }
         if (safeLevel >= 2) configure() else repeat()
         problem(msg)
         main.post { listener.onRecording(false) }
@@ -716,7 +740,11 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
             recPfd?.close(); recPfd = null
             val uri = recUri; recUri = null
             val tmp = recTmp; recTmp = null
-            if (tmp != null) {
+            if (tmp != null && recIsTest) {
+                recIsTest = false
+                val cb = onTestDone
+                if (cb != null) main.post { cb(ok) } else tmp.delete()
+            } else if (tmp != null) {
                 if (ok) {
                     val saved = try { SlowMo.save(ctx, tmp, settings.slowPlay) } catch (e: Exception) { log("slow-motion save failed: ${e.message}"); null }
                     if (saved != null) {
