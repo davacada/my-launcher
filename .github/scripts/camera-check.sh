@@ -7,7 +7,7 @@ adb install -r camera/build/outputs/apk/debug/camera-debug.apk
 for p in CAMERA RECORD_AUDIO; do adb shell pm grant com.davacada.camera android.permission.$p; done
 adb shell am start -n com.davacada.camera/.CameraActivity; sleep 6; adb shell am force-stop com.davacada.camera; sleep 1
 adb logcat -c
-adb shell am start -n com.davacada.camera/.CameraActivity --ez check true
+adb shell am start -n com.davacada.camera/.CameraActivity --ez check true --ez anylens true
 sleep 14
 adb exec-out screencap -p > chk0.png
 for i in $(seq 1 40); do

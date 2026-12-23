@@ -109,6 +109,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         immersive()
         setContentView(buildUi())
         // test hook: adb shell am start ... --ez check true
+        Caps.testAnyLens = intent.getBooleanExtra("anylens", false)
         if (intent.getBooleanExtra("check", false)) main.postDelayed({ startCheck() }, 5000)
     }
 
@@ -200,6 +201,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
             val wanted = prefs.getString("lensLabel", "")
             lensIdx = lenses.indexOfFirst { it.label == wanted && it.available }.takeIf { it >= 0 } ?: lenses.indexOfFirst { it.isMain }.coerceAtLeast(0)
         }
+        android.util.Log.d("ProCamera", "lenses: " + lenses.joinToString { "${it.label}/${it.id}/${it.available}/" + Caps(it.chars).resolutions.joinToString("+") { r -> r.label } })
         if (lenses.isEmpty()) { say("No usable back camera was found."); return }
         lensIdx = lensIdx.coerceIn(0, lenses.size - 1)
         @Suppress("DEPRECATION")

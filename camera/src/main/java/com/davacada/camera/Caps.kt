@@ -173,6 +173,9 @@ class Caps(val chars: CameraCharacteristics, val id: String = "") {
 
         val FOCALS = listOf(16, 25, 35, 50, 78)
 
+        /** Test hook (emulator): accept a back camera without 1080p. */
+        var testAnyLens = false
+
         /** Native full-frame-equivalent focal lengths of the phone's back cameras, for the info screen. */
         var nativeSummary = ""
             private set
@@ -188,7 +191,7 @@ class Caps(val chars: CameraCharacteristics, val id: String = "") {
             fun usableBack(id: String): CameraCharacteristics? = try {
                 val c = mgr.getCameraCharacteristics(id)
                 if (c.get(CameraCharacteristics.LENS_FACING) != CameraCharacteristics.LENS_FACING_BACK) null
-                else if (Caps(c).resolutions.none { it.label == "1080p" || it.label == "4K" }) null // skip macro / depth
+                else if (!testAnyLens && Caps(c).resolutions.none { it.label == "1080p" || it.label == "4K" }) null // skip macro / depth
                 else c
             } catch (e: Exception) { null }
 
