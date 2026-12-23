@@ -39,4 +39,5 @@ jobs:
           target: google_apis
           disable-animations: true
           profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           script: bash .github/scripts/${{ inputs.script }}.sh

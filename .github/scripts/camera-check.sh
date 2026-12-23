@@ -2,7 +2,7 @@
 # Pro Camera: run "Check this phone", then open (i) to see the results and the HEAT light.
 adb shell settings put global hide_error_dialogs 1
 adb shell settings put secure immersive_mode_confirmations confirmed
-adb shell dumpsys media.camera | grep -iE "Number of camera|Camera [0-9]+ information|facing" | head
+adb shell dumpsys media.camera | grep -iE "Number of camera|== Camera|facing \\(|availableStreamConfigurations" -A0 | head -20
 adb install -r camera/build/outputs/apk/debug/camera-debug.apk
 for p in CAMERA RECORD_AUDIO; do adb shell pm grant com.davacada.camera android.permission.$p; done
 adb shell am start -n com.davacada.camera/.CameraActivity; sleep 6; adb shell am force-stop com.davacada.camera; sleep 1
