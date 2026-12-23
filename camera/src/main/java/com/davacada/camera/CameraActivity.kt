@@ -985,15 +985,17 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         }
         if (!note.isNullOrEmpty()) {
             val long = note.length > 300
+            // Fits beside the left rail on an upright phone.
+            val longW = minOf(dp(460), root.width - dp(70) - dp(36))
             val tv = TextView(this).apply {
                 text = note; setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); setTextColor(0xFFC9D1DC.toInt()); setLineSpacing(0f, 1.25f)
-                maxWidth = dp(if (long) 460 else 320)
+                maxWidth = if (long) longW else dp(320)
                 setTextIsSelectable(long)
             }
             if (long) {
                 // Long text (capabilities + diagnostics) scrolls inside the card.
                 val sv = android.widget.ScrollView(this).apply { addView(tv) }
-                card.addView(sv, LinearLayout.LayoutParams(dp(460), (root.height - dp(110)).coerceAtLeast(dp(160))).apply { topMargin = dp(10) })
+                card.addView(sv, LinearLayout.LayoutParams(longW, (root.height - dp(110)).coerceAtLeast(dp(160))).apply { topMargin = dp(10) })
             } else card.addView(tv, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
         }
 
