@@ -19,8 +19,8 @@ import kotlin.math.tanh
  *         minimal noise reduction and a higher bitrate. Grade it, or put the matching LUT on it.
  */
 object LogProfile {
-    const val STD = 0; const val FLAT = 1; const val LOG = 2
-    val NAMES = listOf("STD", "FLAT", "LOG")
+    const val STD = 0; const val FLAT = 1; const val LOG = 2; const val HLG = 3
+    val NAMES = listOf("STD", "FLAT", "LOG", "HLG 10")
 
     // "PRO Log": y = C + A·log10(x + B). Phones expose a grey card at about 0.09 of the sensor's range (a stop under
     // the textbook 0.18, to keep highlights), so the fit is: black → 0.10, grey (0.09) → 0.45, sensor clip → 0.95.
@@ -72,7 +72,7 @@ object LogProfile {
 
     /** Puts the profile on a request (video only). STD leaves the phone's processing alone. */
     fun apply(b: CaptureRequest.Builder, c: Caps, profile: Int) {
-        if (profile == STD) return
+        if (profile == STD || profile == HLG) return   // HLG: the camera's own 10-bit curve
         if (c.curveOk) {
             val pts = curve(profile, c.curvePoints)
             b.set(CaptureRequest.TONEMAP_MODE, CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE)
@@ -89,7 +89,7 @@ object LogProfile {
     }
 
     /** More bits for log: flat pictures fall apart in grading at phone bitrates. */
-    fun bitrateFactor(profile: Int) = when (profile) { LOG -> 1.5f; FLAT -> 1.25f; else -> 1f }
+    fun bitrateFactor(profile: Int) = when (profile) { LOG, HLG -> 1.5f; FLAT -> 1.25f; else -> 1f }
 
     /** A 33³ .cube that turns PRO Log into normal-looking Rec.709 (for Resolve, Roll, Premiere …). */
     fun cube(): String = buildString {

@@ -107,9 +107,29 @@ class Caps(val chars: CameraCharacteristics, val id: String = "") {
 
     /** How a given resolution + frame rate would be recorded, or null if it can't be. */
     fun plan(size: Size, fps: Int): Plan? {
-        val p = nativePlan(size, fps) ?: return null
-        // "Check this phone" found this one doesn't really work: hide it.
-        return if (PhoneCheck.result(id, size, fps) == false) null else p
+        val p = nativePlan(size, fps)
+        // "Check this phone" found it doesn't really work: hide it.
+        if (p != null && PhoneCheck.result(id, size, fps) != false) return p
+        // 120 that can't hold its speed: shoot 240 and keep every second frame (slow motion only).
+        if (fps == 120) plan(size, 240)?.takeIf { it.highSpeed }?.let { return it.copy(captureFps = 240) }
+        return null
+    }
+
+    /** 10-bit HLG video (Android 13+, when the lens and an HEVC Main10 encoder allow it). */
+    val hlg10: Boolean by lazy { Build.VERSION.SDK_INT >= 33 && hlgSupported() }
+
+    @android.annotation.TargetApi(33)
+    private fun hlgSupported(): Boolean = try {
+        chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.contains(
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT) == true &&
+            chars.get(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES)?.supportedProfiles
+                ?.contains(android.hardware.camera2.params.DynamicRangeProfiles.HLG10) == true
+    } catch (e: Exception) { false }
+
+    /** Can this size and frame rate record in 10-bit HLG? */
+    fun tenBitOk(size: Size, fps: Int): Boolean {
+        val p = plan(size, fps) ?: return false
+        return hlg10 && !p.highSpeed && Encoders.main10(size, fps)
     }
 
     /** What the phone says it can do, before any check. */
@@ -149,13 +169,14 @@ class Caps(val chars: CameraCharacteristics, val id: String = "") {
             val rates = FPS.filter { plan(r.size, it) != null }
             sb.append(r.label).append(": ").append(if (rates.isEmpty()) "—" else rates.joinToString(", ")).append(" fps")
             val hs = FPS.filter { plan(r.size, it)?.highSpeed == true }
-            if (hs.isNotEmpty()) sb.append(" (").append(hs.joinToString(", ")).append(" as slow motion)")
+            if (hs.isNotEmpty()) sb.append(" (").append(hs.joinToString(", ") { f -> if (plan(r.size, f)?.captureFps == 240) "$f from 240" else "$f" }).append(" as slow motion)")
             sb.append("  ·  ").append(Encoders.best(r.size, 24)?.let { if (it == MediaFormat.MIMETYPE_VIDEO_HEVC) "H.265" else "H.264" } ?: "").append('\n')
         }
         sb.append("Manual ISO & shutter: ").append(if (manualSensor) "yes" else "no").append('\n')
         sb.append("Manual white balance: ").append(if (manualPost) "yes" else "presets only").append('\n')
         sb.append("RAW photos: ").append(if (raw) "yes" else "no").append('\n')
         sb.append("Log / flat profiles: ").append(when { curveOk -> "yes (tone curve, $curvePoints points)"; gammaOk -> "partly (gamma only)"; else -> "no" }).append('\n')
+        sb.append("10-bit HLG video: ").append(if (!hlg10) "no" else resolutions.filter { r -> FPS.any { tenBitOk(r.size, it) } }.joinToString(", ") { it.label }.ifEmpty { "no (no 10-bit encoder)" }).append('\n')
         sb.append("ISO ").append(isoRange.lower).append("–").append(isoRange.upper)
             .append("  ·  OIS ").append(if (ois) "yes" else "no")
             .append("  ·  EIS ").append(if (eis) "yes" else "no")
@@ -259,7 +280,8 @@ class Caps(val chars: CameraCharacteristics, val id: String = "") {
     }
 }
 
-data class Plan(val highSpeed: Boolean, val aeLocked: Boolean)
+/** [captureFps]: when not 0, the camera really runs at this rate (e.g. 240 for a 120 slow-motion clip). */
+data class Plan(val highSpeed: Boolean, val aeLocked: Boolean, val captureFps: Int = 0)
 
 /** Which video encoder (HEVC preferred) can handle a size and frame rate on this phone. */
 object Encoders {
@@ -278,6 +300,21 @@ object Encoders {
                     vc.getSupportedFrameRatesFor(size.width, size.height).upper >= fps - 1)
         } catch (e: Exception) {
             false
+        }
+    }
+
+    private val main10Cache = HashMap<String, Boolean>()
+
+    /** An HEVC encoder that does 10-bit (Main10) at this size and frame rate. */
+    fun main10(size: Size, fps: Int): Boolean = main10Cache.getOrPut("${size.width}x${size.height}@$fps") {
+        list.any { info ->
+            info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) } && try {
+                val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
+                caps.profileLevels.any { it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 } &&
+                    caps.videoCapabilities.isSizeSupported(size.width, size.height) &&
+                    (caps.videoCapabilities.areSizeAndRateSupported(size.width, size.height, fps.toDouble()) ||
+                        caps.videoCapabilities.getSupportedFrameRatesFor(size.width, size.height).upper >= fps - 1)
+            } catch (e: Exception) { false }
         }
     }
 

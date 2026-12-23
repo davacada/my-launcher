@@ -114,6 +114,10 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
     private var openRetries = 0
     private var recOwnedByRecorder = false
     private var pendingStart: MediaRecorder? = null
+    /** The microphone (set by the activity). Recordings take their sound from it. */
+    var mic: Mic? = null
+    private var codecRec: Rec? = null
+    private var micPaused = false
     private val logLines = ArrayDeque<String>()
     private val logTime = SimpleDateFormat("HH:mm:ss", Locale.US)
 
@@ -281,6 +285,9 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
         val res = s.res
         val plan = if (s.video && res != null) planFor(c, res.size) else null
         highSpeed = plan?.highSpeed == true
+        val tenBit = s.video && res != null && s.profile == LogProfile.HLG && safeLevel < 2 && c.tenBitOk(res.size, s.fps)
+        tenBitNow = tenBit
+        val capture = plan?.captureFps?.takeIf { it > 0 } ?: s.fps
         aeLocked = plan?.aeLocked ?: true
 
         val preview = if (highSpeed && res != null) res.size else c.previewSize()
@@ -298,16 +305,19 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
                 outputs.add(r.surface)
             }
         } else if (s.video && res != null) {
-            val mime = Encoders.best(res.size, s.fps)
+            val mime = if (tenBit) MediaFormat.MIMETYPE_VIDEO_HEVC else Encoders.best(res.size, capture) ?: Encoders.best(res.size, s.fps)
             if (mime == null) { problem("This phone can't encode ${res.label} at ${s.fps} fps."); return }
             val surface = MediaCodec.createPersistentInputSurface()
             try {
-                // A throw-away recorder gives the surface its size before the camera uses it.
-                val dummy = File(ctx.cacheDir, "probe.mp4")
-                newRecorder().apply {
-                    setupRecorder(this, surface, res.size, s.fps, mime, withAudio = false) { setOutputFile(dummy.absolutePath) }
-                    prepare()
-                    release()
+                if (tenBit) Rec.probe(surface, mime, res.size, s.fps, Encoders.bitrate(res.size, s.fps, s.profile), true)
+                else {
+                    // A throw-away recorder gives the surface its size before the camera uses it.
+                    val dummy = File(ctx.cacheDir, "probe.mp4")
+                    newRecorder().apply {
+                        setupRecorder(this, surface, res.size, capture, mime, withAudio = false) { setOutputFile(dummy.absolutePath) }
+                        prepare()
+                        release()
+                    }
                 }
             } catch (e: Exception) {
                 surface.release()
@@ -343,7 +353,17 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
             (if (s.video && res != null) ", video ${res.label} ${s.fps} fps" + (if (highSpeed) " high-speed" else "") +
                 (if (deferred) (if (recSurface != null) " (recording)" else " (deferred)") else "") else ", photo") +
             (if (analysisReader != null) ", analysis" else "") + ", ${outputs.size} streams")
-        val config = SessionConfiguration(type, outputs.map { OutputConfiguration(it) }, bgExecutor,
+        val recOut = recSurface
+        val configs = outputs.map { surf ->
+            OutputConfiguration(surf).apply {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    if (tenBit && (surf === pv || surf === recOut)) setDynamicRangeProfile(android.hardware.camera2.params.DynamicRangeProfiles.HLG10)
+                    // Video frames on the System.nanoTime clock, the same one the microphone uses.
+                    if (surf === recOut) setTimestampBase(OutputConfiguration.TIMESTAMP_BASE_MONOTONIC)
+                }
+            }
+        }
+        val config = SessionConfiguration(type, configs, bgExecutor,
             object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(sess: CameraCaptureSession) {
                     if (token != configToken) { sess.close(); return }
@@ -369,6 +389,11 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
                 override fun onConfigureFailed(sess: CameraCaptureSession) {
                     if (token != configToken) return
                     log("session configure failed")
+                    if (tenBit) {
+                        s.profile = LogProfile.LOG
+                        problem("10-bit HLG couldn't start at these settings, so it's back to LOG (8-bit).")
+                        configure(); return
+                    }
                     // Big resolutions sometimes can't run the extra analysis stream: retry without it.
                     if (analysisReader != null) configure(withAnalysis = false)
                     else problem("The camera couldn't start with these settings. Try a lower resolution or frame rate.")
@@ -378,6 +403,11 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
             dev.createCaptureSession(config)
         } catch (e: Exception) {
             log("createCaptureSession threw: ${e.message}")
+            if (tenBit) {
+                s.profile = LogProfile.LOG
+                problem("10-bit HLG couldn't start at these settings, so it's back to LOG (8-bit).")
+                configure(); return
+            }
             if (analysis && analysisReader != null) configure(withAnalysis = false)
             else problem("The camera couldn't start: ${e.message}")
         }
@@ -429,7 +459,7 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
         } else {
             b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
             if (s.video) {
-                val fps = s.fps
+                val fps = capFps()
                 val range = c.aeRanges.firstOrNull { it.lower == fps && it.upper == fps }
                     ?: (if (highSpeed) Range(fps, fps) else c.aeRanges.filter { it.upper == fps }.maxByOrNull { it.lower })
                 if (range != null) b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
@@ -676,7 +706,7 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
                     recIsTest = test != null; testFile = null
                     val tmp = test ?: java.io.File(ctx.cacheDir, "slowmo_${System.currentTimeMillis()}.mp4")
                     val r = newRecorder()
-                    setupRecorder(r, surface, res.size, settings.fps, mime, withAudio = false) { setOutputFile(tmp.absolutePath) }
+                    setupRecorder(r, surface, res.size, capFps(), mime, withAudio = false) { setOutputFile(tmp.absolutePath) }
                     r.prepare()
                     recorder = r; recTmp = tmp; recUri = null; recPfd = null
                     recording = true
@@ -694,6 +724,26 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
                 val uri = ctx.contentResolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
                     ?: throw IllegalStateException("no storage")
                 val pfd = ctx.contentResolver.openFileDescriptor(uri, "w") ?: throw IllegalStateException("no file")
+                if (!deferred && surface != null) {
+                    // Our own encoder + muxer: any microphone, manual gain, 10-bit.
+                    val m = mic?.takeIf { it.running }
+                    val rec = Rec(surface, res.size, settings.fps, if (tenBitNow) MediaFormat.MIMETYPE_VIDEO_HEVC else mime,
+                        Encoders.bitrate(res.size, settings.fps, settings.profile), tenBitNow, orientationHint(), pfd.fileDescriptor, m, ::log)
+                    try {
+                        rec.start()
+                        codecRec = rec; recPfd = pfd; recUri = uri
+                        recording = true
+                        repeat()
+                        main.post { listener.onRecording(true) }
+                        return@post
+                    } catch (e: Exception) {
+                        rec.release()
+                        log("encoder start failed (${e.message}), using MediaRecorder")
+                        if (tenBitNow) { pfd.close(); ctx.contentResolver.delete(uri, null, null); throw e }
+                    }
+                }
+                // MediaRecorder (safe mode): it opens the microphone itself.
+                mic?.let { if (it.running) { it.stop(); micPaused = true } }
                 val r = newRecorder()
                 setupRecorder(r, surface, res.size, settings.fps, mime, withAudio = true) { setOutputFile(pfd.fileDescriptor) }
                 r.prepare()
@@ -718,6 +768,8 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
     private fun abortRecording(msg: String) {
         recording = false
         pendingStart = null
+        codecRec?.let { try { it.stop() } catch (e: Exception) { } }; codecRec = null
+        resumeMic()
         try { recorder?.release() } catch (e: Exception) { }
         recorder = null
         recPfd?.close(); recPfd = null
@@ -735,8 +787,11 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
             if (!recording) return@Runnable
             recording = false
             repeat()
-            val ok = try { recorder?.stop(); true } catch (e: Exception) { log("recorder stop failed: ${e.message}"); false }
+            val cr = codecRec; codecRec = null
+            val ok = if (cr != null) cr.stop()
+                else try { recorder?.stop(); true } catch (e: Exception) { log("recorder stop failed: ${e.message}"); false }
             recorder?.release(); recorder = null
+            resumeMic()
             if (safeLevel >= 2 && device != null) configure()
             recPfd?.close(); recPfd = null
             val uri = recUri; recUri = null
@@ -747,11 +802,13 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
                 if (cb != null) main.post { cb(ok) } else tmp.delete()
             } else if (tmp != null) {
                 if (ok) {
-                    val saved = try { SlowMo.save(ctx, tmp, settings.slowPlay) } catch (e: Exception) { log("slow-motion save failed: ${e.message}"); null }
+                    val cap = capFps()
+                    val keep = cap / settings.fps.coerceAtLeast(1)
+                    val saved = try { if (keep > 1) SlowMo.saveEvery(ctx, tmp, settings.slowPlay, keep) else SlowMo.save(ctx, tmp, settings.slowPlay) } catch (e: Exception) { log("slow-motion save failed: ${e.message}"); null }
                     if (saved != null) {
                         log("slow motion: camera delivered ${saved.second} fps")
                         main.post { listener.onSaved(saved.first, true) }
-                        if (saved.second < settings.fps * 3 / 4) problem("Asked for ${settings.fps} fps but the camera delivered ${saved.second} fps, so this clip is ${"%.1f".format(saved.second.toFloat() / settings.slowPlay)}x slower instead of ${"%.0f".format(settings.fps.toFloat() / settings.slowPlay)}x.")
+                        if (saved.second < cap * 3 / 4) problem("Asked for $cap fps but the camera delivered ${saved.second} fps, so this clip is ${"%.1f".format(saved.second.toFloat() / keep / settings.slowPlay)}x slower instead of ${"%.0f".format(settings.fps.toFloat() / settings.slowPlay)}x.")
                     } else problem("The slow-motion clip couldn't be saved.")
                 }
                 tmp.delete()
@@ -768,7 +825,10 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
     }
 
     /** Microphone level 0..1 while recording. */
-    fun audioLevel(): Float = try { (recorder?.maxAmplitude ?: 0) / 32767f } catch (e: Exception) { 0f }
+    fun audioLevel(): Float = mic?.takeIf { it.running }?.let { maxOf(it.peakL, it.peakR) }
+        ?: try { (recorder?.maxAmplitude ?: 0) / 32767f } catch (e: Exception) { 0f }
+
+    private fun resumeMic() { if (micPaused) { micPaused = false; mic?.start() } }
 
     // ------------------------------------------------------------------ photos
 
@@ -869,6 +929,13 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
 
     // ------------------------------------------------------------------ helpers
 
+    /** The rate the camera really runs at (240 when a 120 slow-motion clip is made from 240). */
+    private fun capFps(): Int = currentPlan()?.captureFps?.takeIf { it > 0 } ?: settings.fps
+
+    /** Is the running session recording 10-bit HLG? */
+    @Volatile var tenBitNow = false
+        private set
+
     fun currentPlan(): Plan? {
         val c = caps ?: return null
         val r = settings.res ?: return null
@@ -877,7 +944,8 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
 
     /** Slow motion always uses the camera's real 120 fps high-speed mode when it has one, so every frame is a new one. */
     private fun planFor(c: Caps, size: Size): Plan? {
-        if (settings.slowMo && settings.fps in c.highSpeedFps(size)) return Plan(highSpeed = true, aeLocked = true)
+        if (settings.slowMo && settings.fps in c.highSpeedFps(size) && PhoneCheck.result(c.id, size, settings.fps) != false)
+            return Plan(highSpeed = true, aeLocked = true)
         return c.plan(size, settings.fps)
     }
 

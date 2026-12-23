@@ -75,6 +75,8 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
     private lateinit var recDot: View
     private lateinit var remainingCell: Cell
     private lateinit var heatCell: Cell
+    private lateinit var micButton: ImageView
+    private val mic by lazy { Mic(applicationContext) }
     private lateinit var checkBar: LinearLayout
     private lateinit var checkText: TextView
     private lateinit var hist: HistogramView
@@ -107,7 +109,8 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         loadSettings()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         immersive()
-        setContentView(buildUi())
+        setContentView(belowStatusBar(buildUi()))
+        engine.mic = mic
         // test hook: adb shell am start ... --ez check true
         Caps.testAnyLens = intent.getBooleanExtra("anylens", false)
         if (intent.getBooleanExtra("check", false)) main.postDelayed({ startCheck() }, 5000)
@@ -115,9 +118,11 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
 
     override fun onResume() {
         super.onResume()
+        lifecycleResumed = true
         immersive()
         try { power.addThermalStatusListener(mainExecutor, thermalListener) } catch (e: Exception) { }
         main.removeCallbacks(heatTick); main.post(heatTick)
+        main.removeCallbacks(meterTick); main.post(meterTick)
         main.removeCallbacks(analyser)
         main.postDelayed(analyser, 300)
         if (!hasPermissions()) {
@@ -126,6 +131,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         }
         engine.start()
         if (texture.isAvailable) openCamera()
+        updateMic()
     }
 
     // Reads a small copy of the live picture ~10 times a second for the histogram, overlays and auto exposure.
@@ -152,6 +158,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
     }
 
     override fun onPause() {
+        lifecycleResumed = false
         if (checking) stopCheck(null, reopen = false)
         try { power.removeThermalStatusListener(thermalListener) } catch (e: Exception) { }
         main.removeCallbacks(heatTick)
@@ -159,6 +166,8 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         main.removeCallbacks(analyser)
         saveSettings()
         engine.stop()
+        mic.stop()
+        main.removeCallbacks(meterTick)
         main.removeCallbacks(ticker)
         super.onPause()
     }
@@ -184,8 +193,22 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     @Suppress("DEPRECATION")
+    /** Puts the camera screen under the status bar, which stays visible. */
+    private fun belowStatusBar(v: View): View {
+        val outer = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        outer.addView(v, FrameLayout.LayoutParams(-1, -1))
+        outer.setOnApplyWindowInsetsListener { o, ins ->
+            @Suppress("DEPRECATION") val top = if (Build.VERSION.SDK_INT >= 30) ins.getInsets(android.view.WindowInsets.Type.statusBars()).top else ins.systemWindowInsetTop
+            o.setPadding(0, top, 0, 0)
+            ins
+        }
+        return outer
+    }
+
     private fun immersive() {
-        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN
+        // The status bar (clock, battery) stays visible; only the navigation bar hides.
+        window.statusBarColor = Color.BLACK
+        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
     }
@@ -378,6 +401,12 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         left.addView(assistButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply { bottomMargin = dp(4) })
         left.addView(toggleButton("grid", R.drawable.ic_grid, "Grid"), LinearLayout.LayoutParams(dp(44), dp(44)).apply { bottomMargin = dp(4) })
         left.addView(toggleButton("stab", R.drawable.ic_stab, "Stabilisation"), LinearLayout.LayoutParams(dp(44), dp(44)).apply { bottomMargin = dp(4) })
+        micButton = ImageView(this).apply {
+            setImageResource(R.drawable.ic_mic); contentDescription = "Sound"
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            setOnClickListener { showAudioPanel() }
+        }
+        left.addView(micButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply { bottomMargin = dp(4) })
         left.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_info); contentDescription = "What this camera can do"
             setPadding(dp(11), dp(11), dp(11), dp(11)); alpha = 0.8f
@@ -552,6 +581,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
     private fun renderAll() {
         val s = engine.settings
         val c = engine.caps
+        updateMic()
         if (s.video) {
             resCell.set(s.res?.label ?: "—")
             fpsCell.visibility = View.VISIBLE
@@ -567,7 +597,8 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         isoCell.set(s.iso?.toString() ?: ("A " + (if (meterIso > 0) meterIso.toString() else "")), c?.manualSensor != false && !highSpeedNow)
         wbCell.set(if (s.wb == 0) "AUTO" else "${s.wb}K", !highSpeedNow)
         profileCell.visibility = if (s.video) View.VISIBLE else View.GONE
-        profileCell.set(LogProfile.NAMES[s.profile], c?.profilesOk != false && !highSpeedNow)
+        profileCell.set(if (s.profile == LogProfile.HLG && !engine.tenBitNow && engine.recording.not()) "HLG?" else LogProfile.NAMES[s.profile],
+            (c?.profilesOk != false || c.hlg10) && !highSpeedNow)
         renderRemaining()
         renderFocus()
         val on = 0xE6FFFFFF.toInt()
@@ -1035,8 +1066,11 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         if (busy()) return
         val c = engine.caps ?: return
         val s = engine.settings
-        if (!c.profilesOk) { showPanel(profileCell, "LOOK", emptyList(), "This lens doesn't let apps change its picture processing, so it records with the phone's own look."); return }
-        val opts = LogProfile.NAMES.mapIndexed { i, n -> Opt(n, s.profile == i) {
+        if (!c.profilesOk && !c.hlg10) { showPanel(profileCell, "LOOK", emptyList(), "This lens doesn't let apps change its picture processing, so it records with the phone's own look."); return }
+        val r = s.res
+        val hlgOk = r != null && c.tenBitOk(r.size, s.fps)
+        val opts = LogProfile.NAMES.mapIndexed { i, n -> Opt(n, s.profile == i,
+            if (i == LogProfile.HLG) hlgOk else c.profilesOk) {
             s.profile = i; engine.reconfigure(); saveSettings()
             if (i == LogProfile.LOG) Thread { try { LogProfile.saveLut(this) } catch (e: Exception) {} }.start()
         } }
@@ -1046,7 +1080,10 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
             "LOG: flat log picture for grading: shadows lifted, highlights kept, no sharpening, light noise reduction, 1.5× bitrate. " +
             "Expose so faces look normal — not brighter. The LUT \"PRO Log to Rec709.cube\" is saved in Movies/ProCamera: put it on the clip in Resolve or Roll first, then grade." +
             (if (!c.curveOk) "\nThis lens only allows a gamma change, so LOG here is milder." else "") +
-            "\nNot available in slow motion (120 fps and up).", columns = 3)
+            "\nHLG 10: 10-bit HEVC in HLG, the phone's own log-like curve: 4× more shades than 8-bit, so skies and skin don't band when you grade. " +
+            "In Resolve set the clip to Rec.2100 HLG (or use a HLG→Rec.709 conversion), then grade. The preview looks flat. " +
+            (if (!c.hlg10) "This lens doesn't offer 10-bit." else if (!hlgOk) "Not at ${r?.label} ${s.fps} fps on this phone." else "") +
+            "\nNot available in slow motion (120 fps and up).", columns = 2)
     }
 
     private fun showFpsPanel() {
@@ -1057,7 +1094,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         val r = s.res ?: return
         val opts = Caps.FPS.map { f ->
             val plan = c.plan(r.size, f)
-            Opt(if (plan?.highSpeed == true) "$f S" else f.toString(), f == s.fps && !s.slowMo, plan != null) {
+            Opt(if (plan?.highSpeed == true) "$f S" else f.toString(), f == s.fps && !s.slowMo, plan != null && plan.captureFps == 0) {
                 s.fps = f; s.slowMo = false; engine.reconfigure()
             }
         }.toMutableList()
@@ -1075,6 +1112,8 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         val hs = Caps.FPS.filter { c.plan(r.size, it)?.highSpeed == true }
         val note = StringBuilder("Speeds your phone can't record at ${r.label} are greyed out.")
         note.append(" Slow motion (shot → played, no sound): 120→24 is 5x slower, 120→30 4x, 120→60 2x; 240→24 is 10x, 240→30 8x, 240→60 4x. Playing at 30 or 60 looks smoother. They switch to 1080p or 720p if this resolution can't go that fast.")
+        if (c.plan(Size(1920, 1080), 120)?.captureFps == 240 || c.plan(r.size, 120)?.captureFps == 240)
+            note.append(" This phone's own 120 fps doesn't hold its speed, so 120 slow motion is shot at 240 and every second frame is kept (saving takes a few seconds).")
         if (hs.isNotEmpty()) note.append(" \"S\" speeds use slow-motion mode, where ISO, shutter and white balance are automatic.")
         if (c.plan(r.size, s.fps)?.aeLocked == false) note.append(" At ${s.fps} fps the app runs exposure itself; set ISO or shutter for full control.")
         showPanel(fpsCell, "FRAME RATE · ${r.label}", opts, note.toString())
@@ -1240,6 +1279,69 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         say(reason ?: "The camera couldn't be opened (code $error). Tap (i) to see what happened.")
     }
 
+    // ------------------------------------------------------------------ sound
+
+    /** The microphone runs in video mode (for the meters), and not while a MediaRecorder take owns it. */
+    private fun updateMic() {
+        val want = engine.settings.video && !isFinishing &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+            lifecycleResumed
+        if (engine.recording) return
+        if (want && !mic.running) { if (!mic.start()) mic.lastError?.let { say(it) } }
+        else if (!want && mic.running) mic.stop()
+    }
+
+    private var lifecycleResumed = false
+
+    private val meterTick = object : Runnable {
+        override fun run() {
+            if (!engine.recording) meter.level = engine.audioLevel()
+            val clip = System.currentTimeMillis() - mic.clipped < 1500
+            micButton.setColorFilter(if (clip) 0xFFFF3B30.toInt() else if (!mic.auto || mic.deviceId != 0) 0xFFFFB340.toInt() else Color.WHITE)
+            main.postDelayed(this, 80)
+        }
+    }
+
+    private fun showAudioPanel() {
+        val inputs = mic.inputs()
+        val recording = engine.recording
+        val opts = ArrayList<Opt>()
+        inputs.forEach { inp ->
+            opts.add(Opt(inp.label, mic.deviceId == inp.id) {
+                if (recording) { say("Stop recording to change the input."); return@Opt }
+                mic.deviceId = inp.id; mic.restart(); saveSettings()
+            })
+        }
+        opts.add(Opt("AUTO", mic.auto) {
+            if (recording) { say("Stop recording to change this."); return@Opt }
+            mic.auto = true; mic.restart(); saveSettings()
+        })
+        opts.add(Opt("MANUAL", !mic.auto) {
+            if (recording) { say("Stop recording to change this."); return@Opt }
+            mic.auto = false; mic.restart(); saveSettings()
+        })
+        val hp = mic.headphones()
+        opts.add(Opt("LISTEN", mic.monitor, hp || mic.monitor) {
+            mic.monitor = !mic.monitor; saveSettings()
+        })
+        val steps = (MAX_GAIN - MIN_GAIN).toInt()
+        val note = StringBuilder()
+        note.append(when {
+            !mic.running -> mic.lastError ?: "The microphone is off (photo mode, or no permission)."
+            else -> "Recording sound in ${if (mic.channels == 2) "stereo" else "mono"} at 48 kHz."
+        })
+        note.append("\nPHONE, USB, WIRED, BT: the microphone to record from (plug a USB-C or headset mic in and open this again to see it). Bluetooth mics are mono and lower quality.")
+        note.append("\nAUTO: the phone sets the level and cleans up the sound. MANUAL: the clean signal with your own gain below; keep peaks out of the red. The mic button turns red when the sound clips.")
+        note.append("\nLISTEN: hear what's being recorded on headphones" + (if (hp) "." else " (plug headphones in first)."))
+        showPanel(micButton, "SOUND", opts, note.toString(),
+            slider = Triple(steps, (mic.gainDb - MIN_GAIN).toInt().coerceIn(0, steps), { i: Int -> val db = i + MIN_GAIN; (if (db > 0) "+" else "") + "${db.toInt()} dB" }),
+            onSlide = { i ->
+                mic.gainDb = i + MIN_GAIN
+                if (mic.auto && !recording) { mic.auto = false; mic.restart() }
+                saveSettings()
+            }, columns = 4)
+    }
+
     // ------------------------------------------------------------------ heat
 
     private val power by lazy { getSystemService(PowerManager::class.java) }
@@ -1326,8 +1428,9 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         }
         if (q.isEmpty()) { say("Everything has been checked. Tap CLEAR in (i) to check again from the start."); return }
         val s = engine.settings
-        savedState = listOf(lensIdx, s.res, s.fps, s.slowMo, s.video)
+        savedState = listOf(lensIdx, s.res, s.fps, s.slowMo, s.video, s.profile)
         s.video = true
+        if (s.profile == LogProfile.HLG) s.profile = LogProfile.STD
         checking = true; checkQueue = q; checkTotal = q.size; checkDone = 0; checkFailed = 0; checkSkipped.clear()
         cur = null; lastOk = false
         engine.onTestDone = { ok -> onTestClip(ok) }
@@ -1415,7 +1518,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         savedState?.let { st ->
             val s = engine.settings
             lensIdx = (st[0] as Int).coerceIn(0, (lenses.size - 1).coerceAtLeast(0))
-            s.res = st[1] as Res?; s.fps = st[2] as Int; s.slowMo = st[3] as Boolean; s.video = st[4] as Boolean
+            s.res = st[1] as Res?; s.fps = st[2] as Int; s.slowMo = st[3] as Boolean; s.video = st[4] as Boolean; s.profile = st[5] as Int
         }
         savedState = null
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
@@ -1471,7 +1574,11 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
         s.focus = prefs.getFloat("focus", 1f)
         s.stab = prefs.getBoolean("stab", true)
         s.raw = prefs.getBoolean("raw", false)
-        s.profile = prefs.getInt("profile", LogProfile.STD).coerceIn(0, 2)
+        s.profile = prefs.getInt("profile", LogProfile.STD).coerceIn(0, 3)
+        mic.auto = prefs.getBoolean("micAuto", true)
+        mic.gainDb = prefs.getFloat("micGain", 0f)
+        mic.deviceId = prefs.getInt("micDevice", 0)
+        mic.monitor = prefs.getBoolean("micListen", false)
         if (s.profile == LogProfile.LOG) Thread { try { LogProfile.saveLut(this) } catch (e: Exception) {} }.start()
         val resLabel = prefs.getString("res", "4K")
         s.res = Caps.CANDIDATES.firstOrNull { it.first == resLabel }?.let { Res(it.first, it.second) }
@@ -1488,6 +1595,7 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
             .putInt("flash", s.flash).putLong("photoShutter", s.photoShutterNs ?: -1L).putInt("wb", s.wb).putBoolean("slowMo", s.slowMo).putInt("slowPlay", s.slowPlay)
             .putBoolean("af", s.af).putFloat("focus", s.focus).putBoolean("stab", s.stab).putBoolean("raw", s.raw).putInt("profile", s.profile)
             .putString("res", s.res?.label ?: "4K")
+            .putBoolean("micAuto", mic.auto).putFloat("micGain", mic.gainDb).putInt("micDevice", mic.deviceId).putBoolean("micListen", mic.monitor)
             .putBoolean("zebras", engine.overlays.zebras).putBoolean("peaking", engine.overlays.peaking)
             .putBoolean("falseColor", engine.overlays.falseColor).putBoolean("grid", overlay.grid)
             .putString("lensLabel", lenses.getOrNull(lensIdx)?.label ?: "")
@@ -1496,6 +1604,8 @@ class CameraActivity : Activity(), EngineListener, TextureView.SurfaceTextureLis
 
     companion object {
         private var sharedRemote: BmdRemote? = null
+        const val MIN_GAIN = -12f
+        const val MAX_GAIN = 30f
         val ISO_STOPS = listOf(50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800)
     }
 }

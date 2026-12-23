@@ -117,4 +117,111 @@ object SlowMo {
             }
         } finally { ex.release() }
     }
+
+    /**
+     * Slow motion from a faster recording: decodes the clip, keeps every [keep]th frame and encodes those
+     * to play at [playFps]. Used for 120 fps on phones whose own 120 doesn't hold its speed but 240 does.
+     * Returns the saved clip and the frame rate the camera really shot at.
+     */
+    fun saveEvery(ctx: Context, src: File, playFps: Int, keep: Int): Pair<Uri, Int>? {
+        val ex = MediaExtractor().apply { setDataSource(src.absolutePath) }
+        var dec: MediaCodec? = null
+        var enc: MediaCodec? = null
+        try {
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+                ?: return null
+            val fmt = ex.getTrackFormat(track)
+            ex.selectTrack(track)
+            val mime = fmt.getString(MediaFormat.KEY_MIME)!!
+            val w = fmt.getInteger(MediaFormat.KEY_WIDTH); val h = fmt.getInteger(MediaFormat.KEY_HEIGHT)
+
+            val times = ArrayList<Long>()
+            while (true) { val t = ex.sampleTime; if (t < 0) break; times.add(t); ex.advance() }
+            if (times.size < 2) return null
+            val shotFps = ((times.size - 1) * 1_000_000.0 / (times.max() - times.min()).coerceAtLeast(1)).let { Math.round(it).toInt() }
+            ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+
+            val rotation = try {
+                MediaMetadataRetriever().run { setDataSource(src.absolutePath); val r = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION); release(); r?.toIntOrNull() ?: 0 }
+            } catch (e: Exception) { 0 }
+
+            val ef = Rec.videoFormat(mime, android.util.Size(w, h), playFps, (w.toLong() * h * 12).toInt().coerceIn(12_000_000, 60_000_000), false)
+            enc = Rec.encoderFor(ef)
+            enc.configure(ef, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val input = enc.createInputSurface()
+            enc.start()
+            dec = MediaCodec.createDecoderByType(mime)
+            dec.configure(fmt, input, null, 0)
+            dec.start()
+
+            val name = "PRO_SLOMO_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, name)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/ProCamera")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val uri = ctx.contentResolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) ?: return null
+            try {
+                ctx.contentResolver.openFileDescriptor(uri, "rw")!!.use { pfd ->
+                    val mux = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                    mux.setOrientationHint(rotation)
+                    var out = -1
+                    var inDone = false; var decDone = false; var encDone = false
+                    var shown = 0; var kept = 0
+                    val stepNs = 1_000_000_000L / playFps
+                    val base = 1_000_000_000L
+                    val info = MediaCodec.BufferInfo()
+                    var idle = 0
+                    while (!encDone) {
+                        var busy = false
+                        if (!inDone) {
+                            val i = dec.dequeueInputBuffer(0)
+                            if (i >= 0) {
+                                val n = ex.readSampleData(dec.getInputBuffer(i)!!, 0)
+                                if (n < 0) { dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
+                                else { dec.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
+                                busy = true
+                            }
+                        }
+                        if (!decDone) {
+                            val o = dec.dequeueOutputBuffer(info, 2_000)
+                            if (o >= 0) {
+                                val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                                if (info.size > 0 && shown % keep == 0) { dec.releaseOutputBuffer(o, base + kept * stepNs); kept++ }
+                                else dec.releaseOutputBuffer(o, false)
+                                if (info.size > 0) shown++
+                                if (eos) { decDone = true; enc.signalEndOfInputStream() }
+                                busy = true
+                            }
+                        }
+                        val e = enc.dequeueOutputBuffer(info, 2_000)
+                        if (e == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { out = mux.addTrack(enc.outputFormat); mux.start(); busy = true }
+                        else if (e >= 0) {
+                            val b = enc.getOutputBuffer(e)
+                            if (b != null && out >= 0 && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                                info.presentationTimeUs = (info.presentationTimeUs - base / 1000).coerceAtLeast(0)
+                                mux.writeSampleData(out, b, info)
+                            }
+                            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) encDone = true
+                            enc.releaseOutputBuffer(e, false)
+                            busy = true
+                        }
+                        idle = if (busy) 0 else idle + 1
+                        if (idle > 1500) throw IllegalStateException("slow-motion conversion stalled")
+                    }
+                    mux.stop(); mux.release()
+                }
+                ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+                return uri to shotFps
+            } catch (e: Exception) {
+                ctx.contentResolver.delete(uri, null, null)
+                throw e
+            }
+        } finally {
+            try { dec?.stop() } catch (e: Exception) { }; dec?.release()
+            try { enc?.stop() } catch (e: Exception) { }; enc?.release()
+            ex.release()
+        }
+    }
 }
