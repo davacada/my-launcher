@@ -118,6 +118,7 @@ class CamEngine(private val ctx: Context, private val listener: EngineListener) 
     private val logTime = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     private fun log(msg: String) {
+        android.util.Log.d("ProCamera", msg)
         synchronized(logLines) {
             logLines.addLast(logTime.format(Date()) + "  " + msg)
             while (logLines.size > 24) logLines.removeFirst()

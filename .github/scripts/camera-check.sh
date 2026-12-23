@@ -1,6 +1,8 @@
 #!/bin/bash
 # Pro Camera: run "Check this phone", then open (i) to see the results and the HEAT light.
 adb shell settings put global hide_error_dialogs 1
+adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell dumpsys media.camera | grep -iE "Number of camera|Camera [0-9]+ information|facing" | head
 adb install -r camera/build/outputs/apk/debug/camera-debug.apk
 for p in CAMERA RECORD_AUDIO; do adb shell pm grant com.davacada.camera android.permission.$p; done
 adb shell am start -n com.davacada.camera/.CameraActivity; sleep 6; adb shell am force-stop com.davacada.camera; sleep 1
@@ -23,4 +25,4 @@ adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.x
 grep -o 'text="PHONE CHECK[^"]*"' ui.xml | head -c 1500; echo
 adb shell run-as com.davacada.camera cat shared_prefs/phonecheck.xml 2>&1 | head -40
 for f in chk*.png; do ffmpeg -loglevel error -i $f -vf "scale=-2:900" -y s_$f; echo "BEGIN-$f"; base64 -w0 s_$f; echo; echo "END-$f"; done
-adb logcat -d | grep -iE "FATAL|AndroidRuntime" -A8 | head -40
+adb logcat -d | grep -iE "ProCamera|FATAL|AndroidRuntime: (FATAL|java|\tat)" | grep -v uiautomator | head -150
