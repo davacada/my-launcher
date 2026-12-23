@@ -64,7 +64,6 @@ class Rec(
     private var aenc: MediaCodec? = null
     private lateinit var mux: MediaMuxer
     private val lock = Object()
-    private val audioLock = Object()
     private var vTrack = -1
     private var aTrack = -1
     private var muxing = false
@@ -74,7 +73,7 @@ class Rec(
     private val pending = ArrayList<Sample>()
     private var vThread: Thread? = null
     private var aThread: Thread? = null
-    private var audioEos = false
+    @Volatile private var audioEos = false
     private var lastAudioUs = 0L
     @Volatile var videoFrames = 0
         private set
@@ -108,35 +107,50 @@ class Rec(
             (aenc?.let { ", sound ${mic!!.channels} ch" } ?: ", no sound"))
     }
 
-    /** From the mic thread: one block of PCM. */
+    private class Pcm(val data: ByteArray, val n: Int, val ns: Long)
+    private val queue = java.util.concurrent.LinkedBlockingQueue<Pcm>()
+    private var part: Pcm? = null
+    private var partOff = 0
+
+    /** From the mic thread: one block of PCM, queued (never dropped) for the audio encoder. */
     private fun feed(pcm: ByteArray, n: Int, startNs: Long) {
-        val a = aenc ?: return
-        synchronized(audioLock) {
-            if (audioEos) return
-            var off = 0
-            var ns = startNs
-            val bytesPerFrame = 2 * mic!!.channels
-            while (off < n) {
-                val i = try { a.dequeueInputBuffer(10_000) } catch (e: Exception) { return }
-                if (i < 0) { log("audio dropped"); return }
-                val buf = a.getInputBuffer(i) ?: return
-                buf.clear()
-                val len = minOf(buf.remaining(), n - off) / bytesPerFrame * bytesPerFrame
-                buf.put(pcm, off, len)
-                lastAudioUs = ns / 1000
-                a.queueInputBuffer(i, 0, len, lastAudioUs, 0)
-                off += len
-                ns += (len / bytesPerFrame) * 1_000_000_000L / mic.rate
+        if (!audioEos) queue.offer(Pcm(pcm.copyOf(n), n, startNs))
+    }
+
+    /** On the audio thread: moves queued sound into the encoder; at the end, marks the end of the stream. */
+    private fun pump(a: MediaCodec) {
+        val bytesPerFrame = 2 * mic!!.channels
+        while (true) {
+            val p = part ?: queue.poll()?.also { part = it; partOff = 0 }
+            if (p == null) {
+                if (audioEos && !eosQueued) {
+                    val i = a.dequeueInputBuffer(0)
+                    if (i >= 0) { a.queueInputBuffer(i, 0, 0, lastAudioUs + 1, MediaCodec.BUFFER_FLAG_END_OF_STREAM); eosQueued = true }
+                }
+                return
             }
+            val i = a.dequeueInputBuffer(0)
+            if (i < 0) return
+            val buf = a.getInputBuffer(i) ?: return
+            buf.clear()
+            val len = minOf(buf.remaining(), p.n - partOff) / bytesPerFrame * bytesPerFrame
+            buf.put(p.data, partOff, len)
+            val ns = p.ns + (partOff / bytesPerFrame) * 1_000_000_000L / mic.rate
+            lastAudioUs = ns / 1000
+            a.queueInputBuffer(i, 0, len, lastAudioUs, 0)
+            partOff += len
+            if (partOff >= p.n) part = null
         }
     }
+    private var eosQueued = false
 
     private fun drain(codec: MediaCodec, kind: Int) {
         val info = MediaCodec.BufferInfo()
         var deadline = 0L
         try {
             while (true) {
-                val i = codec.dequeueOutputBuffer(info, 10_000)
+                if (kind == 1) pump(codec)
+                val i = codec.dequeueOutputBuffer(info, if (kind == 1) 5_000 else 10_000)
                 when {
                     i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> addTrack(kind, codec.outputFormat)
                     i >= 0 -> {
@@ -210,15 +224,7 @@ class Rec(
         stopping = true
         mic?.sink = null
         try { venc.signalEndOfInputStream() } catch (e: Exception) { log("end of video failed: ${e.message}") }
-        aenc?.let { a ->
-            synchronized(audioLock) {
-                audioEos = true
-                try {
-                    val i = a.dequeueInputBuffer(200_000)
-                    if (i >= 0) a.queueInputBuffer(i, 0, 0, lastAudioUs + 1, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                } catch (e: Exception) { }
-            }
-        }
+        audioEos = true   // the audio thread sends what's queued, then the end of the stream
         vThread?.join(5000)
         aThread?.join(4000)
         var ok = failed == null && muxing && videoFrames > 0
