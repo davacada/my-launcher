@@ -16,7 +16,10 @@ adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.x
 adb shell dumpsys window | grep -iE "mInputMethodWindow|isVisible|imeVisible|InputMethod" | head -5
 adb shell input text "chick"; sleep 3; shot f5
 adb shell input keyevent KEYCODE_BACK; adb shell input keyevent KEYCODE_BACK; sleep 1
-tapdesc "STATS"; sleep 2; shot f6
+tapdesc "FOOD"; sleep 2; tapdesc "BUILD A MEAL"; sleep 2
+tapdesc "Egg"; sleep 1; tapdesc "Egg"; sleep 1; tapdesc "Wholegrain bread"; sleep 1; tapdesc "Avocado"; sleep 1; adb shell input keyevent KEYCODE_BACK; sleep 1; shot f6
+tapdesc "✕"; sleep 2
+tapdesc "STATS"; sleep 2
 tapdesc "PLAN"; sleep 2; shot f7
 tapdesc "TODAY"; sleep 2
 tapdesc "START WORKOUT"; sleep 2; shot f8

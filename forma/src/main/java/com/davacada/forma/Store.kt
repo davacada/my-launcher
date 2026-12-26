@@ -61,6 +61,14 @@ class ExState(var kg: Float, var reps: Int, var level: Int = 0) {
     companion object { fun from(j: JSONObject) = ExState(j.optDouble("kg").toFloat(), j.optInt("r"), j.optInt("lv")) }
 }
 
+/** A meal you saved, e.g. "My usual breakfast": its foods and amounts. */
+class SavedMeal(var name: String, val items: List<FoodEntry>) {
+    val kcal get() = items.sumOf { it.kcal.toDouble() }.toFloat()
+    val p get() = items.sumOf { it.p.toDouble() }.toFloat()
+    fun toJson() = JSONObject().put("n", name).put("i", JSONArray(items.map { it.toJson() }))
+    companion object { fun from(j: JSONObject) = SavedMeal(j.optString("n"), j.optJSONArray("i")?.objects()?.map { FoodEntry.from(it) } ?: emptyList()) }
+}
+
 class WorkoutLog(val date: String, val name: String, val minutes: Int, val sets: Int, val kcal: Int) {
     fun toJson() = JSONObject().put("d", date).put("n", name).put("min", minutes).put("s", sets).put("k", kcal)
     companion object { fun from(j: JSONObject) = WorkoutLog(j.optString("d"), j.optString("n"), j.optInt("min"), j.optInt("s"), j.optInt("k")) }
@@ -76,6 +84,7 @@ class Store(ctx: Context) {
     val swaps = HashMap<String, String>()                        // "session:slot" -> exercise id
     val workouts = ArrayList<WorkoutLog>()
     val custom = ArrayList<Food>()
+    val meals = ArrayList<SavedMeal>()
     val recent = ArrayList<String>()                             // food names, newest first
     val placeToday = HashMap<String, Int>()                      // date -> 1 home / 2 gym (overrides the plan)
 
@@ -95,6 +104,7 @@ class Store(ctx: Context) {
             j.optJSONArray("workouts")?.objects()?.forEach { workouts.add(WorkoutLog.from(it)) }
             j.optJSONArray("custom")?.objects()?.forEach { custom.add(Food.from(it)) }
             recent.addAll(j.optJSONArray("recent").strings())
+            j.optJSONArray("meals")?.objects()?.forEach { meals.add(SavedMeal.from(it)) }
         } catch (e: Exception) { }
     }
 
@@ -109,6 +119,7 @@ class Store(ctx: Context) {
         put("workouts", JSONArray(workouts.map { it.toJson() }))
         put("custom", JSONArray(custom.map { it.toJson() }))
         put("recent", JSONArray(recent.take(40)))
+        put("meals", JSONArray(meals.map { it.toJson() }))
     }
 
     fun save() {
@@ -120,7 +131,7 @@ class Store(ctx: Context) {
     fun restore(text: String): Boolean = try {
         JSONObject(text).getJSONObject("profile")
         file.writeText(text)
-        food.clear(); weights.clear(); waists.clear(); ex.clear(); swaps.clear(); workouts.clear(); custom.clear(); recent.clear(); placeToday.clear()
+        food.clear(); weights.clear(); waists.clear(); ex.clear(); swaps.clear(); workouts.clear(); custom.clear(); recent.clear(); placeToday.clear(); meals.clear()
         load(); true
     } catch (e: Exception) { false }
 

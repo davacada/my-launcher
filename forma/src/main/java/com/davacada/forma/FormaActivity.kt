@@ -733,9 +733,10 @@ class FormaActivity : Activity() {
         val d = foodDate
         val list = st.day(d)
         addView(row(text("‹", 30f, C.TEXT).apply { setPadding(dp(4), 0, dp(16), 0); setOnClickListener { foodDate = foodDate.minusDays(1); show(1) } },
-            text(when (d) { LocalDate.now() -> "Today"; LocalDate.now().minusDays(1) -> "Yesterday"
+            text(when (d) { LocalDate.now() -> "Today"; LocalDate.now().minusDays(1) -> "Yesterday"; LocalDate.now().plusDays(1) -> "Tomorrow"
                 else -> d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " " + d.dayOfMonth + "." + d.monthValue + "." }, 22f, bold = true).apply { gravity = Gravity.CENTER },
-            text("›", 30f, if (d < LocalDate.now()) C.TEXT else C.LINE).apply { setPadding(dp(16), 0, dp(4), 0); setOnClickListener { if (foodDate < LocalDate.now()) { foodDate = foodDate.plusDays(1); show(1) } } },
+            // Plan ahead up to a week.
+            text("›", 30f, if (d < LocalDate.now().plusDays(7)) C.TEXT else C.LINE).apply { setPadding(dp(16), 0, dp(4), 0); setOnClickListener { if (foodDate < LocalDate.now().plusDays(7)) { foodDate = foodDate.plusDays(1); show(1) } } },
             weights = false).apply { (getChildAt(1).layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f } })
         gap(12)
         addView(card().apply {
@@ -749,6 +750,9 @@ class FormaActivity : Activity() {
             addView(ring)
             addView(bars, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         })
+        if (d > LocalDate.now()) addView(text("PLANNED · counts when the day comes", 11f, C.ACCENT, true).apply { letterSpacing = 0.12f; setPadding(0, dp(8), 0, 0) })
+        gap(10)
+        addView(button("BUILD A MEAL", false) { builder(mealNow()) })
         MEALS.forEachIndexed { m, name ->
             val items = list.filter { it.meal == m }
             gap(14)
@@ -816,12 +820,28 @@ class FormaActivity : Activity() {
         box.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         box.addView(row(button("QUICK ADD", false) { quickAdd(meal) }, button("NEW FOOD", false) { newFood(meal) }, weights = true),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        box.addView(button("BUILD A MEAL", true) { builder(meal) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val sv = ScrollView(this).apply { addView(list) }
         box.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
         fun fill(q: String) {
             list.removeAllViews()
             val n = norm(q.trim())
+            if (n.isEmpty() && st.meals.isNotEmpty()) {
+                list.addView(label("My meals · tap to add, hold to change"))
+                st.meals.forEach { sm ->
+                    list.addView(LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, dp(10))
+                        addView(text(sm.name, 16f, C.ACCENT, true))
+                        addView(text("${sm.kcal.roundToInt()} kcal · P ${fmt(sm.p)} g · " + sm.items.joinToString(", ") { it.name.substringBefore(',') }, 12f, C.DIM))
+                        setOnClickListener {
+                            sm.items.forEach { e -> st.day(foodDate).add(FoodEntry(e.name, e.grams, e.kcal, e.p, e.c, e.f, meal)) }
+                            st.save(); toast("${sm.name} added"); closeOverlay()
+                        }
+                        setOnLongClickListener { mealMenu(sm, meal); true }
+                    })
+                }
+            }
             val items = if (n.isEmpty()) {
                 val rec = st.recent.mapNotNull { r -> all.firstOrNull { it.name == r } }
                 if (rec.isNotEmpty()) list.addView(label("Recent"))
@@ -853,6 +873,156 @@ class FormaActivity : Activity() {
             search.requestFocus()
             (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(search, 0)
         }, 150)
+    }
+
+    private fun mealMenu(sm: SavedMeal, meal: Int) {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(sm.name)
+            .setItems(arrayOf("Change it", "Delete")) { _, i ->
+                if (i == 0) builder(meal, sm.items.map { e -> foodOf(e) to e.grams }, sm)
+                else { st.meals.remove(sm); st.save(); closeOverlay() }
+            }.show()
+    }
+
+    /** A food (per 100 g) from a logged entry. */
+    private fun foodOf(e: FoodEntry): Food =
+        (st.custom + Foods.all).firstOrNull { it.name == e.name }
+            ?: if (e.grams > 0) Food(e.name, e.kcal * 100 / e.grams, e.p * 100 / e.grams, e.c * 100 / e.grams, e.f * 100 / e.grams)
+            else Food(e.name, e.kcal, e.p, e.c, e.f, 100f, "portion")
+
+    /**
+     * Meal builder: pick foods, set each amount with − / +, and see calories and protein add up against what's
+     * left for the day. Then add it to a meal, or save it to add in one tap next time.
+     */
+    private fun builder(startMeal: Int, start: List<Pair<Food, Float>> = emptyList(), editing: SavedMeal? = null) {
+        val all = st.custom + Foods.all
+        val sel = start.map { it.first to it.second }.toMutableList()
+        var meal = startMeal
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.BG); setPadding(dp(18), dp(16), dp(18), dp(10)) }
+        box.addView(row(text(editing?.name ?: "Build a meal", 22f, bold = true), android.widget.Space(this), text("✕", 22f, C.DIM).apply { setPadding(dp(12), 0, 0, 0); setOnClickListener { closeOverlay() } }).apply {
+            (getChildAt(1).layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
+        })
+        val total = text("", 34f, bold = true)
+        val macros = text("", 13f, C.TEXT)
+        val left = text("", 12f, C.DIM)
+        box.addView(total); box.addView(macros); box.addView(left)
+        val search = EditText(this).apply {
+            hint = "Search food to add"; setHintTextColor(C.DIM); setTextColor(C.TEXT); setSingleLine()
+            background = round(C.CARD, 0f); setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        box.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        val selBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(selBox); addView(list) }
+        val sv = ScrollView(this).apply { addView(inner) }
+        box.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
+        val chips = LinearLayout(this)
+        box.addView(chips, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        val addBtn = button("", true) {}
+        box.addView(row(button(if (editing != null) "SAVE CHANGES" else "SAVE MEAL", false) {
+            if (sel.isEmpty()) { toast("Add some food first."); return@button }
+            val entries = sel.map { (f, g) -> f.entry(g, 0) }
+            if (editing != null) {
+                val i = st.meals.indexOf(editing)
+                val nm = SavedMeal(editing.name, entries)
+                if (i >= 0) st.meals[i] = nm else st.meals.add(nm)
+                st.save(); toast("Saved"); closeOverlay(); return@button
+            }
+            val name = EditText(this).apply { hint = "e.g. My usual breakfast"; setText(MEALS[meal]); setSelectAllOnFocus(true); setTextColor(C.TEXT); setSingleLine() }
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Name this meal")
+                .setView(FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(name) })
+                .setPositiveButton("SAVE") { _, _ ->
+                    st.meals.add(0, SavedMeal(name.text.toString().ifBlank { MEALS[meal] }, entries)); st.save()
+                    toast("Saved. Find it at the top when you tap + on a meal.")
+                }.setNegativeButton("Cancel", null).show()
+        }, addBtn, gap = 8, weights = true), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        fun step(f: Food) = if (f.serveG in 10f..150f) f.serveG else if (f.serveG > 150f) 50f else 10f
+        lateinit var renderSel: () -> Unit
+        fun renderChips() {
+            chips.removeAllViews()
+            MEALS.forEachIndexed { i, mname ->
+                chips.addView(chip(mname, i == meal) { meal = i; renderChips(); renderSel() }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = dp(4) })
+            }
+        }
+        renderSel = {
+            selBox.removeAllViews()
+            val k = sel.sumOf { (f, g) -> (f.kcal * g / 100).toDouble() }.toFloat()
+            val p = sel.sumOf { (f, g) -> (f.p * g / 100).toDouble() }.toFloat()
+            val c = sel.sumOf { (f, g) -> (f.c * g / 100).toDouble() }.toFloat()
+            val fa = sel.sumOf { (f, g) -> (f.f * g / 100).toDouble() }.toFloat()
+            total.text = "${k.roundToInt()} kcal"
+            macros.text = "Protein ${fmt(p)} g · carbs ${fmt(c)} g · fat ${fmt(fa)} g"
+            val day = st.day(foodDate)
+            val kLeft = st.kcalTarget() - day.sumOf { it.kcal.toDouble() }.toFloat() - k
+            val pLeft = st.proteinTarget() - day.sumOf { it.p.toDouble() }.toFloat() - p
+            left.text = (if (kLeft >= 0) "Leaves ${kLeft.roundToInt()} kcal" else "${(-kLeft).roundToInt()} kcal over your day") +
+                (if (pLeft > 0) " and ${pLeft.roundToInt()} g protein to go" else " · protein target reached") + " for ${if (foodDate == LocalDate.now()) "today" else "that day"}"
+            left.setTextColor(if (kLeft < 0) C.WARN else C.DIM)
+            addBtn.text = "ADD TO ${MEALS[meal].uppercase()}"
+            if (sel.isEmpty()) selBox.addView(text("Tap foods below to add them. Use − and + to set how much.", 13f, C.DIM).apply { setPadding(0, dp(10), 0, dp(4)) })
+            else selBox.addView(label("In this meal"))
+            sel.forEachIndexed { i, (f, g) ->
+                val gv = text("${fmt(g)} g", 15f, C.TEXT, true).apply {
+                    gravity = Gravity.CENTER; minWidth = dp(64)
+                    setOnClickListener { numberDialog("${f.name} (grams)", g, true) { v -> if (v > 0) { sel[i] = f to v; renderSel() } } }
+                }
+                val r = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6))
+                    addView(LinearLayout(this@FormaActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(text(f.name, 15f))
+                        val portion = if (f.serveG > 0 && abs(g / f.serveG - (g / f.serveG).roundToInt()) < 0.01f) " · ${fmt(g / f.serveG)} × ${f.serveName.removePrefix("1 ")}" else ""
+                        addView(text("${(f.kcal * g / 100).roundToInt()} kcal · P ${fmt(f.p * g / 100)} g$portion", 12f, C.DIM))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(text("−", 24f, C.TEXT).apply { setPadding(dp(12), 0, dp(6), 0); setOnClickListener {
+                        val ng = g - step(f); if (ng <= 0) sel.removeAt(i) else sel[i] = f to ng; renderSel() } })
+                    addView(gv)
+                    addView(text("+", 24f, C.ACCENT).apply { setPadding(dp(6), 0, dp(10), 0); setOnClickListener { sel[i] = f to (g + step(f)); renderSel() } })
+                    addView(text("✕", 16f, C.DIM).apply { setPadding(dp(6), 0, 0, 0); setOnClickListener { sel.removeAt(i); renderSel() } })
+                }
+                selBox.addView(r)
+            }
+        }
+        fun fill(q: String) {
+            list.removeAllViews()
+            val n = norm(q.trim())
+            list.addView(label(if (n.isEmpty()) "Add foods" else "Results"))
+            val rec = st.recent.mapNotNull { r -> all.firstOrNull { it.name == r } }
+            val items = if (n.isEmpty()) rec + all.filter { it !in rec } else all.filter { norm(it.name).contains(n) }.sortedBy { if (norm(it.name).startsWith(n)) 0 else 1 }
+            items.take(150).forEach { f ->
+                list.addView(row(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(text(f.name, 15f))
+                    addView(text("${f.kcal.roundToInt()} kcal · P ${fmt(f.p)} per 100 g" + if (f.serveG > 0) " · ${f.serveName} ${fmt(f.serveG)} g" else "", 12f, C.DIM))
+                }, text("+", 24f, C.ACCENT)).apply {
+                    (getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
+                    setPadding(0, dp(8), 0, dp(8))
+                    setOnClickListener {
+                        val i = sel.indexOfFirst { it.first.name == f.name }
+                        if (i >= 0) sel[i] = f to (sel[i].second + step(f)) else sel.add(f to if (f.serveG > 0) f.serveG else 100f)
+                        renderSel(); sv.post { sv.smoothScrollTo(0, 0) }
+                    }
+                })
+            }
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) = fill(s.toString())
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        addBtn.setOnClickListener {
+            if (sel.isEmpty()) { toast("Add some food first."); return@setOnClickListener }
+            sel.forEach { (f, g) ->
+                st.day(foodDate).add(f.entry(g, meal))
+                st.recent.remove(f.name); st.recent.add(0, f.name)
+            }
+            st.save(); tab = 1; closeOverlay()
+        }
+        renderChips(); renderSel(); fill("")
+        nav.visibility = View.GONE
+        content.removeAllViews()
+        overlay = box
+        content.addView(box, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun amount(f: Food, meal: Int) {
