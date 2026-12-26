@@ -58,13 +58,13 @@ class RingView(ctx: Context) : View(ctx) {
 }
 
 /** A thin bar with a label, e.g. protein 96 / 140 g. */
-class BarView(ctx: Context, private val label: String, private val color: Int) : View(ctx) {
+class BarView(ctx: Context, private val label: String, private val barColor: Int) : View(ctx) {
     var value = 0f; var target = 100f
     private val d = ctx.resources.displayMetrics.density
     private val t = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = C.TEXT; textSize = 11 * d; letterSpacing = 0.12f }
     private val dim = Paint(t).apply { this.color = C.DIM; textAlign = Paint.Align.RIGHT }
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = C.CARD2 }
-    private val fg = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+    private val fg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = barColor }
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (34 * d).toInt())
     override fun onDraw(c: Canvas) {
         c.drawText(label.uppercase(), 0f, 14 * d, t)
