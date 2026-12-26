@@ -726,7 +726,10 @@ class FormaActivity : Activity() {
 
     // overlay: search and add food
     private var overlay: View? = null
-    private fun closeOverlay() { overlay?.let { content.removeView(it) }; overlay = null; show(tab) }
+    private fun closeOverlay() {
+        overlay?.let { v -> (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0) }
+        overlay = null; show(tab)
+    }
 
     private fun norm(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
 
@@ -773,6 +776,7 @@ class FormaActivity : Activity() {
         })
         fill("")
         nav.visibility = View.GONE
+        content.removeAllViews()
         overlay = box
         content.addView(box, FrameLayout.LayoutParams(-1, -1))
     }
