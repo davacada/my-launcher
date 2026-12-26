@@ -12,6 +12,8 @@ adb shell am start -n com.davacada.forma/.FormaActivity --ez demo true; sleep 4;
 tapdesc "Gym"; sleep 2; shot f2
 tapdesc "FOOD"; sleep 2; shot f3
 adb shell input tap 942 861; sleep 2; shot f4
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml ui.xml >/dev/null 2>&1; grep -o '<node[^>]*>' ui.xml | grep -o 'class="[^"]*"\|text="[^"]*"\|bounds="[^"]*"' | paste -sd' ' | sed 's/class=/\nclass=/g' | head -40
+adb shell dumpsys window | grep -iE "mInputMethodWindow|isVisible|imeVisible|InputMethod" | head -5
 adb shell input text "chick"; sleep 1; shot f5
 adb shell input keyevent KEYCODE_BACK; adb shell input keyevent KEYCODE_BACK; sleep 1
 tapdesc "PROGRESS"; sleep 2; shot f6
