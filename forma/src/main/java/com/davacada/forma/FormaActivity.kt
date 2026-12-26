@@ -779,6 +779,10 @@ class FormaActivity : Activity() {
         content.removeAllViews()
         overlay = box
         content.addView(box, FrameLayout.LayoutParams(-1, -1))
+        search.postDelayed({
+            search.requestFocus()
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(search, 0)
+        }, 150)
     }
 
     private fun amount(f: Food, meal: Int) {
