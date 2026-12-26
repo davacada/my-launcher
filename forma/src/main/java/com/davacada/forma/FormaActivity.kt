@@ -505,6 +505,40 @@ class FormaActivity : Activity() {
         })
     }
 
+    /**
+     * The exercise's two photos (start and end position, soft grey), flipping like a short animation.
+     * Tap to see it big with the form tips. Null when the library has no photos for this move.
+     */
+    private fun exAnim(e: Ex, heightDp: Int): View? {
+        fun load(i: Int) = try { assets.open("ex/${e.id}_$i.jpg").use { android.graphics.BitmapFactory.decodeStream(it) } } catch (x: Exception) { null }
+        val a = load(0) ?: return null
+        val b = load(1) ?: a
+        val iv = android.widget.ImageView(this).apply {
+            setImageBitmap(a); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; setBackgroundColor(C.BG)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(heightDp))
+        }
+        var flip = false
+        var seen = false
+        val r = object : Runnable {
+            override fun run() {
+                if (iv.isAttachedToWindow) seen = true else if (seen) return
+                flip = !flip; iv.setImageBitmap(if (flip) b else a)
+                main.postDelayed(this, 850)
+            }
+        }
+        main.postDelayed(r, 850)
+        iv.setOnClickListener {
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0)
+                exAnim(e, 320)?.let { addView(it) }
+                addView(text(e.cues, 15f, C.DIM).apply { setPadding(0, dp(12), 0, 0); setLineSpacing(0f, 1.2f) })
+            }
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(e.name).setView(col)
+                .setPositiveButton("OK", null).show()
+        }
+        return iv
+    }
+
     private fun next() { stopTimer(); wStep++; wSet = 0; wLog.clear(); stepScreen() }
 
     private fun setScreen(col: LinearLayout, step: Step, e: Ex) {
@@ -514,6 +548,7 @@ class FormaActivity : Activity() {
             addView(text(e.name, 28f, bold = true))
             addView(text("Set ${wSet + 1} of ${step.sets} · aim ${state.reps}${if (e.timed) " s" else " reps"}${if (e.weighted) " × ${Planner.fmtKg(state.kg)}" else ""} (range ${e.lo}–${e.hi})",
                 14f, C.ACCENT, true).apply { setPadding(0, dp(6), 0, dp(10)) })
+            exAnim(e, 210)?.let { addView(it); gap(10) }
             addView(text(e.cues, 15f, C.DIM).apply { setLineSpacing(0f, 1.2f) })
             gap(22)
             if (e.timed) {
@@ -621,6 +656,7 @@ class FormaActivity : Activity() {
         var round = 0
         col.apply {
             addView(text(step.title, 26f, bold = true))
+            exAnim(e, 180)?.let { gap(8); addView(it) }
             addView(text(step.text + "\n" + e.cues, 15f, C.DIM).apply { setPadding(0, dp(6), 0, dp(16)); setLineSpacing(0f, 1.2f) })
             val tv = TimerView(this@FormaActivity).apply { total = step.work.toFloat(); left = step.work.toFloat(); label = "ROUND 1 / ${step.sets}" }
             addView(tv, LinearLayout.LayoutParams(-1, dp(260)))
