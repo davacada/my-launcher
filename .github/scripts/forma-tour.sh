@@ -11,17 +11,17 @@ adb shell pm clear com.davacada.forma; sleep 1
 adb shell am start -n com.davacada.forma/.FormaActivity --ez demo true; sleep 4; shot f1
 tapdesc "Gym"; sleep 2; shot f2
 tapdesc "FOOD"; sleep 2; shot f3
-adb shell input tap 942 861; sleep 4; shot f4
+tapdesc "  +  "; sleep 4; shot f4
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml ui.xml >/dev/null 2>&1; grep -o '<node[^>]*>' ui.xml | grep -o 'class="[^"]*"\|text="[^"]*"\|bounds="[^"]*"' | paste -sd' ' | sed 's/class=/\nclass=/g' | head -40
 adb shell dumpsys window | grep -iE "mInputMethodWindow|isVisible|imeVisible|InputMethod" | head -5
 adb shell input text "chick"; sleep 3; shot f5
 adb shell input keyevent KEYCODE_BACK; adb shell input keyevent KEYCODE_BACK; sleep 1
-tapdesc "PROGRESS"; sleep 2; shot f6
+tapdesc "STATS"; sleep 2; shot f6
 tapdesc "PLAN"; sleep 2; shot f7
 tapdesc "TODAY"; sleep 2
 tapdesc "START WORKOUT"; sleep 2; shot f8
 tapdesc "SKIP WARM-UP"; sleep 2; shot f9
 tapdesc "Home"; sleep 1; adb shell input keyevent KEYCODE_BACK; sleep 1; tapdesc "Stop"; sleep 2; tapdesc "Home"; sleep 2
-tapdesc "START WORKOUT"; sleep 2; tapdesc "SKIP WARM-UP"; sleep 2; shot f10
+tapdesc "START WORKOUT"; sleep 2; tapdesc "SKIP WARM-UP"; sleep 2; tapdesc "SET DONE ✓"; sleep 3; shot f10
 for f in f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10; do ffmpeg -loglevel error -i $f.png -vf "scale=-2:800" -y s_$f.png; echo "BEGIN-$f.png"; base64 -w0 s_$f.png; echo; echo "END-$f.png"; done
 adb logcat -d | grep -E "AndroidRuntime" -A12 | head -40

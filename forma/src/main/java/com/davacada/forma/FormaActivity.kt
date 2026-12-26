@@ -54,9 +54,12 @@ class FormaActivity : Activity() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.BG) }
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
-        nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(C.CARD); setPadding(0, dp(6), 0, dp(6)) }
+        nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, dp(4))
+            background = android.graphics.drawable.InsetDrawable(GradientDrawable().apply { setColor(C.BG); setStroke(dp(1), C.LINE) }, -dp(3), 0, -dp(3), -dp(3))
+        }
         root.addView(nav, LinearLayout.LayoutParams(-1, -2))
-        listOf("TODAY", "FOOD", "PROGRESS", "PLAN").forEachIndexed { i, t ->
+        listOf("TODAY", "FOOD", "STATS", "PLAN").forEachIndexed { i, t ->
             nav.addView(TextView(this).apply {
                 text = t; gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); letterSpacing = 0.1f
                 typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(12), 0, dp(12))
@@ -109,32 +112,40 @@ class FormaActivity : Activity() {
 
     private fun text(s: String, sp: Float = 15f, color: Int = C.TEXT, bold: Boolean = false) = TextView(this).apply {
         text = s; setTextSize(TypedValue.COMPLEX_UNIT_SP, sp); setTextColor(color)
-        if (bold) typeface = Typeface.DEFAULT_BOLD
+        if (bold && sp >= 20f) {
+            // Track style: big bold text is set in the tall poster type, in capitals.
+            typeface = Type.big(this@FormaActivity); isAllCaps = true
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * 1.25f); setLineSpacing(0f, 0.95f)
+        } else if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
     private fun label(s: String) = text(s.uppercase(), 11f, C.DIM, true).apply { letterSpacing = 0.12f; setPadding(0, dp(18), 0, dp(8)) }
 
     private fun round(color: Int, r: Float = 16f, stroke: Int = 0) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dpf(r); if (stroke != 0) setStroke(dp(1), stroke)
+        setColor(color); cornerRadius = dpf(minOf(r, 3f)); if (stroke != 0) setStroke(dp(1), stroke)
     }
 
+    /** A section: a ruled line on top, no box (Track style). */
     private fun card() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; background = round(C.CARD, 20f); setPadding(dp(18), dp(16), dp(18), dp(16))
+        orientation = LinearLayout.VERTICAL
+        background = android.graphics.drawable.InsetDrawable(GradientDrawable().apply { setStroke(dp(1), C.LINE) }, -dp(3), 0, -dp(3), -dp(3))
+        setPadding(0, dp(14), 0, dp(10))
     }
 
     private fun button(s: String, primary: Boolean = true, onClick: () -> Unit) = TextView(this).apply {
-        text = s; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD; setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        letterSpacing = 0.05f
+        text = s; gravity = Gravity.CENTER; typeface = Type.big(this@FormaActivity); isAllCaps = true
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f); letterSpacing = 0.04f
         setTextColor(if (primary) C.ACCENT_INK else C.TEXT)
-        background = round(if (primary) C.ACCENT else C.CARD2, 26f)
-        setPadding(dp(18), dp(14), dp(18), dp(14))
+        background = if (primary) round(C.ACCENT, 0f) else round(C.BG, 0f, 0xFF555555.toInt())
+        setPadding(dp(16), dp(11), dp(16), dp(11))
         setOnClickListener { onClick() }
     }
 
     private fun chip(s: String, on: Boolean, onClick: () -> Unit) = TextView(this).apply {
-        text = s; gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); typeface = Typeface.DEFAULT_BOLD
+        text = s; gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); typeface = Typeface.DEFAULT_BOLD
+        isAllCaps = true; letterSpacing = 0.08f
         setTextColor(if (on) C.ACCENT_INK else C.TEXT)
-        background = round(if (on) C.ACCENT else C.CARD2, 18f)
+        background = if (on) round(C.ACCENT, 0f) else round(C.BG, 0f, 0xFF444444.toInt())
         setPadding(dp(14), dp(10), dp(14), dp(10))
         setOnClickListener { onClick() }
     }
@@ -184,7 +195,7 @@ class FormaActivity : Activity() {
         tab = t
         overlay = null
         nav.visibility = View.VISIBLE
-        for (i in 0 until nav.childCount) (nav.getChildAt(i) as TextView).setTextColor(if (i == t) C.ACCENT else C.DIM)
+        for (i in 0 until nav.childCount) (nav.getChildAt(i) as TextView).setTextColor(if (i == t) C.TEXT else 0xFF666666.toInt())
         content.removeAllViews()
         content.addView(when (t) { 0 -> todayPage(); 1 -> foodPage(); 2 -> progressPage(); else -> planPage() })
     }
@@ -292,8 +303,9 @@ class FormaActivity : Activity() {
 
     private fun todayPage() = page {
         val today = LocalDate.now()
-        addView(text(today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH) + ", " + today.dayOfMonth + ". " +
-            today.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH), 13f, C.DIM, true))
+        val dayN = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(st.profile.started), today) + 1
+        addView(text((today.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " " + today.dayOfMonth + "." + today.monthValue + " · DAY " + dayN).uppercase(),
+            11f, C.ACCENT, true).apply { letterSpacing = 0.15f })
         addView(text(greeting(), 26f, bold = true).apply { setPadding(0, dp(2), 0, dp(14)) })
 
         val ses = Planner.sessionFor(st, today)
@@ -340,11 +352,8 @@ class FormaActivity : Activity() {
                 addView(BarView(this@FormaActivity, "Carbs", C.CARBS).apply { value = eaten.sumOf { it.c.toDouble() }.toFloat(); target = st.carbTarget().toFloat() })
                 addView(BarView(this@FormaActivity, "Fat", C.FAT).apply { value = eaten.sumOf { it.f.toDouble() }.toFloat(); target = st.fatTarget().toFloat() })
             }
-            addView(LinearLayout(this@FormaActivity).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(ring, LinearLayout.LayoutParams(dp(130), dp(130)))
-                addView(bars, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(16) })
-            })
+            addView(ring)
+            addView(bars, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             gap(6)
             addView(button("+ LOG FOOD", false) { foodDate = LocalDate.now(); show(1); addFood(mealNow()) })
         })
@@ -523,7 +532,7 @@ class FormaActivity : Activity() {
                 fun counter(name: String, value: () -> String, minus: () -> Unit, plus: () -> Unit, tap: () -> Unit): View {
                     val v = text(value(), 44f, bold = true).apply { gravity = Gravity.CENTER; setOnClickListener { tap() } }
                     return LinearLayout(this@FormaActivity).apply {
-                        orientation = LinearLayout.VERTICAL; background = round(C.CARD, 20f); setPadding(dp(10), dp(12), dp(10), dp(12))
+                        orientation = LinearLayout.VERTICAL; background = round(C.BG, 0f, C.LINE); setPadding(dp(10), dp(12), dp(10), dp(12))
                         addView(text(name, 11f, C.DIM, true).apply { gravity = Gravity.CENTER; letterSpacing = 0.12f })
                         addView(v)
                         addView(row(button("−", false) { minus(); v.text = value() }, button("+", false) { plus(); v.text = value() }, weights = true))
@@ -554,16 +563,23 @@ class FormaActivity : Activity() {
     private fun restScreen(step: Step, e: Ex) {
         val s = workout ?: return
         content.removeAllViews()
-        content.addView(page {
-            workoutHeader(this, s)
-            val tv = TimerView(this@FormaActivity).apply { label = "REST" }
-            addView(tv, LinearLayout.LayoutParams(-1, dp(280)))
-            gap(12)
-            addView(text("Next: ${e.name}, set ${wSet + 1} of ${step.sets}", 16f, bold = true).apply { gravity = Gravity.CENTER })
+        // The whole screen goes orange so the countdown reads from across the gym.
+        val pg = page {
+            val tv = TimerView(this@FormaActivity).apply { label = "REST"; ink = C.ACCENT_INK }
             gap(20)
-            addView(row(button("+15 S", false) { timerEnd += 15000; tv.total += 15f }, button("SKIP REST") { stopTimer(); stepScreen() }, weights = true))
+            addView(tv, LinearLayout.LayoutParams(-1, dp(300)))
+            gap(18)
+            addView(text("NEXT", 11f, C.ACCENT_INK, true).apply { letterSpacing = 0.15f })
+            addView(text("Set ${wSet + 1} · " + Planner.state(st, e).let { if (e.timed) "${it.reps} s" else "${it.reps} reps" + if (e.weighted) " × ${Planner.fmtKg(kg)}" else "" }, 20f, C.ACCENT_INK, true))
+            addView(text(e.name, 14f, C.ACCENT_INK))
+            gap(22)
+            val plus = button("+15 s", false) { timerEnd += 15000; tv.total += 15f }.apply { setTextColor(C.ACCENT_INK); background = round(C.ACCENT, 0f, C.ACCENT_INK).apply { setStroke(dp(2), C.ACCENT_INK) } }
+            val skip = button("Skip", false) { stopTimer(); stepScreen() }.apply { setTextColor(C.ACCENT); background = round(C.ACCENT_INK, 0f) }
+            addView(row(plus, skip, gap = 10, weights = true))
             countdown(tv, step.rest) { stepScreen() }
-        })
+        }
+        pg.setBackgroundColor(C.ACCENT)
+        content.addView(pg)
     }
 
     private fun feelScreen(step: Step) {
@@ -611,7 +627,7 @@ class FormaActivity : Activity() {
             gap(16)
             lateinit var work: () -> Unit
             val rest: () -> Unit = {
-                tv.label = "EASY · ROUND ${round + 1} / ${step.sets}"; tv.color = C.PROTEIN
+                tv.label = "EASY · ROUND ${round + 1} / ${step.sets}"; tv.color = C.DIM
                 countdown(tv, step.off) { round++; if (round >= step.sets) { wSets++; finishExercise(step, 0) } else work() }
             }
             work = {
@@ -639,7 +655,7 @@ class FormaActivity : Activity() {
         content.removeAllViews()
         content.addView(page {
             gap(30)
-            addView(text("Done! 💪", 34f, bold = true))
+            addView(text("Done.", 40f, C.ACCENT, bold = true))
             addView(text(s.name, 16f, C.DIM).apply { setPadding(0, dp(4), 0, dp(24)) })
             addView(card().apply {
                 addView(text("$mins min · $wSets sets", 22f, bold = true))
@@ -668,16 +684,12 @@ class FormaActivity : Activity() {
             val ring = RingView(this@FormaActivity).apply { eaten = list.sumOf { it.kcal.toDouble() }.toFloat(); target = st.kcalTarget().toFloat() }
             val bars = LinearLayout(this@FormaActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(text("${list.sumOf { it.kcal.toDouble() }.roundToInt()} of ${st.kcalTarget()} kcal", 15f, bold = true).apply { setPadding(0, 0, 0, dp(8)) })
                 addView(BarView(this@FormaActivity, "Protein", C.PROTEIN).apply { value = list.sumOf { it.p.toDouble() }.toFloat(); target = st.proteinTarget().toFloat() })
                 addView(BarView(this@FormaActivity, "Carbs", C.CARBS).apply { value = list.sumOf { it.c.toDouble() }.toFloat(); target = st.carbTarget().toFloat() })
                 addView(BarView(this@FormaActivity, "Fat", C.FAT).apply { value = list.sumOf { it.f.toDouble() }.toFloat(); target = st.fatTarget().toFloat() })
             }
-            addView(LinearLayout(this@FormaActivity).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(ring, LinearLayout.LayoutParams(dp(120), dp(120)))
-                addView(bars, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(16) })
-            })
+            addView(ring)
+            addView(bars, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         })
         MEALS.forEachIndexed { m, name ->
             val items = list.filter { it.meal == m }
@@ -880,7 +892,7 @@ class FormaActivity : Activity() {
         val lost = st.profile.startKg - cur
         val toGo = cur - st.profile.goalKg
         fun stat(v: String, l: String) = LinearLayout(this@FormaActivity).apply {
-            orientation = LinearLayout.VERTICAL; background = round(C.CARD, 18f); setPadding(dp(14), dp(14), dp(14), dp(14))
+            orientation = LinearLayout.VERTICAL; background = round(C.BG, 0f, C.LINE); setPadding(dp(14), dp(12), dp(14), dp(12))
             addView(text(v, 20f, bold = true)); addView(text(l, 12f, C.DIM))
         }
         addView(row(stat((if (lost >= 0) "−" else "+") + "${fmt(abs(lost))} kg", "since you started"),

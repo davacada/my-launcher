@@ -12,39 +12,48 @@ import android.view.View
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
+/** Track style: black, white, one orange. */
 object C {
-    const val BG = 0xFF0D0F12.toInt()
-    const val CARD = 0xFF171A1F.toInt()
-    const val CARD2 = 0xFF20242B.toInt()
-    const val LINE = 0xFF2A2F37.toInt()
-    const val TEXT = 0xFFF2F4F7.toInt()
-    const val DIM = 0xFF8C94A0.toInt()
-    const val ACCENT = 0xFFC8F03C.toInt()
-    const val ACCENT_INK = 0xFF15180A.toInt()
-    const val PROTEIN = 0xFF5EC8FF.toInt()
-    const val CARBS = 0xFFFFC24B.toInt()
-    const val FAT = 0xFFFF7A8A.toInt()
-    const val WARN = 0xFFFF6B5E.toInt()
+    const val BG = 0xFF000000.toInt()
+    const val CARD = 0xFF0C0C0C.toInt()
+    const val CARD2 = 0xFF1C1C1C.toInt()
+    const val LINE = 0xFF333333.toInt()
+    const val TEXT = 0xFFFFFFFF.toInt()
+    const val DIM = 0xFF999999.toInt()
+    const val ACCENT = 0xFFFF5A1F.toInt()
+    const val ACCENT_INK = 0xFF000000.toInt()
+    const val PROTEIN = 0xFFFF5A1F.toInt()
+    const val CARBS = 0xFFFFFFFF.toInt()
+    const val FAT = 0xFF777777.toInt()
+    const val WARN = 0xFFFF3B30.toInt()
 }
 
-/** Calories ring: eaten against the target, with "left" in the middle. */
+/** The tall poster typeface (Anton). */
+object Type {
+    private var tf: Typeface? = null
+    fun big(ctx: Context): Typeface = tf ?: (try { Typeface.createFromAsset(ctx.assets, "anton.ttf") } catch (e: Exception) { Typeface.DEFAULT_BOLD }).also { tf = it }
+}
+
+/** Calories left as a huge number, with eaten / target and a bar underneath. */
 class RingView(ctx: Context) : View(ctx) {
     var eaten = 0f; var target = 2000f
     private val d = ctx.resources.displayMetrics.density
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 12 * d; color = C.CARD2; strokeCap = Paint.Cap.ROUND }
-    private val arc = Paint(track).apply { color = C.ACCENT }
-    private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.TEXT; textSize = 30 * d; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
-    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.DIM; textSize = 12 * d; textAlign = Paint.Align.CENTER }
+    private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.TEXT; textSize = 58 * d; typeface = Type.big(ctx) }
+    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.DIM; textSize = 11 * d; letterSpacing = 0.12f }
+    private val right = Paint(small).apply { textAlign = Paint.Align.RIGHT }
+    private val bg = Paint().apply { color = C.CARD2 }
+    private val fg = Paint()
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (96 * d).toInt())
     override fun onDraw(c: Canvas) {
-        val s = minOf(width, height) - track.strokeWidth
-        val r = RectF((width - s) / 2, (height - s) / 2, (width + s) / 2, (height + s) / 2)
-        c.drawArc(r, 135f, 270f, false, track)
-        val f = if (target > 0) eaten / target else 0f
-        arc.color = if (f > 1.05f) C.WARN else C.ACCENT
-        if (f > 0) c.drawArc(r, 135f, 270f * f.coerceAtMost(1f), false, arc)
         val left = (target - eaten).toInt()
-        c.drawText(if (left >= 0) "$left" else "${-left}", width / 2f, height / 2f + 6 * d, big)
-        c.drawText(if (left >= 0) "kcal left" else "kcal over", width / 2f, height / 2f + 24 * d, small)
+        big.color = if (left < 0) C.WARN else C.TEXT
+        c.drawText("${kotlin.math.abs(left)}", 0f, 60 * d, big)
+        c.drawText(if (left >= 0) "KCAL LEFT" else "KCAL OVER", 0f, 78 * d, small)
+        c.drawText("${eaten.toInt()} / ${target.toInt()} EATEN", width.toFloat(), 78 * d, right)
+        c.drawRect(0f, 86 * d, width.toFloat(), 92 * d, bg)
+        val f = if (target > 0) (eaten / target).coerceIn(0f, 1f) else 0f
+        fg.color = if (left < 0) C.WARN else C.TEXT
+        c.drawRect(0f, 86 * d, width * f, 92 * d, fg)
     }
 }
 
@@ -52,18 +61,17 @@ class RingView(ctx: Context) : View(ctx) {
 class BarView(ctx: Context, private val label: String, private val color: Int) : View(ctx) {
     var value = 0f; var target = 100f
     private val d = ctx.resources.displayMetrics.density
-    private val t = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = C.TEXT; textSize = 13 * d }
+    private val t = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = C.TEXT; textSize = 11 * d; letterSpacing = 0.12f }
     private val dim = Paint(t).apply { this.color = C.DIM; textAlign = Paint.Align.RIGHT }
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = C.CARD2 }
     private val fg = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (34 * d).toInt())
     override fun onDraw(c: Canvas) {
-        c.drawText(label, 0f, 14 * d, t)
+        c.drawText(label.uppercase(), 0f, 14 * d, t)
         c.drawText("${value.toInt()} / ${target.toInt()} g", width.toFloat(), 14 * d, dim)
-        val r = 3 * d
-        c.drawRoundRect(0f, 22 * d, width.toFloat(), 28 * d, r, r, bg)
+        c.drawRect(0f, 22 * d, width.toFloat(), 26 * d, bg)
         val f = if (target > 0) (value / target).coerceIn(0f, 1f) else 0f
-        if (f > 0) c.drawRoundRect(0f, 22 * d, width * f, 28 * d, r, r, fg)
+        if (f > 0) c.drawRect(0f, 22 * d, width * f, 26 * d, fg)
     }
 }
 
@@ -75,9 +83,9 @@ class TrendChart(ctx: Context) : View(ctx) {
     private val d = ctx.resources.displayMetrics.density
     private val grid = Paint().apply { color = C.LINE; strokeWidth = d }
     private val lab = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.DIM; textSize = 11 * d }
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66F2F4F7 }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66FFFFFF }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.ACCENT; style = Paint.Style.STROKE; strokeWidth = 3 * d; strokeJoin = Paint.Join.ROUND }
-    private val goalP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.PROTEIN; style = Paint.Style.STROKE; strokeWidth = 1.5f * d; pathEffect = DashPathEffect(floatArrayOf(6 * d, 5 * d), 0f) }
+    private val goalP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.TEXT; style = Paint.Style.STROKE; strokeWidth = 1.5f * d; pathEffect = DashPathEffect(floatArrayOf(6 * d, 5 * d), 0f) }
     override fun onDraw(c: Canvas) {
         if (points.isEmpty()) {
             c.drawText("Weigh in a few mornings to see your trend.", 12 * d, height / 2f, lab); return
@@ -105,23 +113,31 @@ class TrendChart(ctx: Context) : View(ctx) {
     }
 }
 
-/** Big countdown circle for rests and timed sets. */
+/** Countdown: the seconds fill the view in the poster type, with a bar underneath. */
 class TimerView(ctx: Context) : View(ctx) {
-    var total = 60f; var left = 60f; var label = "REST"; var color = C.ACCENT
+    var total = 60f; var left = 60f; var label = "REST"
+    /** Bar colour. */
+    var color = C.ACCENT
+    /** Number and label colour (black on the orange rest screen). */
+    var ink = C.TEXT
     private val d = ctx.resources.displayMetrics.density
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 10 * d; color = C.CARD2 }
-    private val arc = Paint(track).apply { strokeCap = Paint.Cap.ROUND }
-    private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.TEXT; textSize = 64 * d; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textAlign = Paint.Align.CENTER }
-    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.DIM; textSize = 14 * d; textAlign = Paint.Align.CENTER; letterSpacing = 0.15f }
+    private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Type.big(ctx); textAlign = Paint.Align.CENTER }
+    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12 * d; letterSpacing = 0.15f }
+    private val track = Paint()
+    private val bar = Paint()
     override fun onDraw(c: Canvas) {
-        val s = minOf(width, height) - track.strokeWidth * 2
-        val r = RectF((width - s) / 2, (height - s) / 2, (width + s) / 2, (height + s) / 2)
-        c.drawArc(r, 0f, 360f, false, track)
-        arc.color = color
-        c.drawArc(r, -90f, 360f * (left / total).coerceIn(0f, 1f), false, arc)
+        small.color = ink
+        c.drawText(label, 0f, 14 * d, small)
         val secs = kotlin.math.ceil(left.toDouble()).toInt().coerceAtLeast(0)
-        c.drawText(if (secs >= 60) "${secs / 60}:${"%02d".format(secs % 60)}" else "$secs", width / 2f, height / 2f + 20 * d, big)
-        c.drawText(label, width / 2f, height / 2f - 44 * d, small)
+        val s = if (secs >= 60) "${secs / 60}:${"%02d".format(secs % 60)}" else "$secs"
+        big.color = ink
+        big.textSize = (height - 44 * d) * 0.95f
+        while (big.measureText(s) > width && big.textSize > 20 * d) big.textSize *= 0.9f
+        c.drawText(s, width / 2f, height - 22 * d, big)
+        track.color = dimColor(ink, 60)
+        c.drawRect(0f, height - 8 * d, width.toFloat(), height.toFloat() - 4 * d, track)
+        bar.color = if (color == C.ACCENT && ink != C.TEXT) ink else color
+        c.drawRect(0f, height - 8 * d, width * (left / total).coerceIn(0f, 1f), height.toFloat() - 4 * d, bar)
     }
 }
 
