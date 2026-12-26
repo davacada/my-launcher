@@ -458,7 +458,7 @@ class FormaActivity : Activity() {
     private fun workoutHeader(col: LinearLayout, s: Session) {
         val exSteps = s.steps.size
         col.addView(row(text("${wStep + 1} / $exSteps · ${s.name}", 13f, C.DIM, true),
-            View(this), text("✕", 22f, C.DIM).apply { setPadding(dp(12), dp(4), dp(4), dp(4)); setOnClickListener { quitWorkout() } }, weights = false).apply {
+            android.widget.Space(this), text("✕", 22f, C.DIM).apply { setPadding(dp(12), dp(4), dp(4), dp(4)); setOnClickListener { quitWorkout() } }, weights = false).apply {
             (getChildAt(1).layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
         })
         // progress strip
@@ -683,7 +683,7 @@ class FormaActivity : Activity() {
             val items = list.filter { it.meal == m }
             gap(14)
             addView(card().apply {
-                addView(row(text(name, 17f, bold = true), View(this@FormaActivity), text("${items.sumOf { it.kcal.toDouble() }.roundToInt()} kcal", 14f, C.DIM),
+                addView(row(text(name, 17f, bold = true), android.widget.Space(this@FormaActivity), text("${items.sumOf { it.kcal.toDouble() }.roundToInt()} kcal", 14f, C.DIM),
                     text("  +  ", 22f, C.ACCENT, true).apply { setOnClickListener { addFood(m) } }).apply {
                     (getChildAt(1).layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
                 })
@@ -736,7 +736,7 @@ class FormaActivity : Activity() {
     private fun addFood(meal: Int) {
         val all = st.custom + Foods.all
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.BG); setPadding(dp(18), dp(16), dp(18), 0) }
-        box.addView(row(text("Add to ${MEALS[meal]}", 22f, bold = true), View(this), text("✕", 22f, C.DIM).apply { setPadding(dp(12), 0, 0, 0); setOnClickListener { closeOverlay() } }).apply {
+        box.addView(row(text("Add to ${MEALS[meal]}", 22f, bold = true), android.widget.Space(this), text("✕", 22f, C.DIM).apply { setPadding(dp(12), 0, 0, 0); setOnClickListener { closeOverlay() } }).apply {
             (getChildAt(1).layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
         })
         val search = EditText(this).apply {
@@ -921,7 +921,7 @@ class FormaActivity : Activity() {
         if (st.ex.isNotEmpty()) {
             addView(label("Strength"))
             st.ex.entries.mapNotNull { (id, s) -> Exercises.get(id)?.takeIf { it.weighted && s.kg > 0 }?.let { it to s } }.sortedByDescending { it.second.kg }.take(8).forEach { (e, s) ->
-                addView(row(text(e.name, 15f), View(this@FormaActivity), text("${Planner.fmtKg(s.kg)} × ${s.reps}", 15f, C.ACCENT, true)).apply {
+                addView(row(text(e.name, 15f), android.widget.Space(this@FormaActivity), text("${Planner.fmtKg(s.kg)} × ${s.reps}", 15f, C.ACCENT, true)).apply {
                     (getChildAt(1).layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
                     setPadding(0, dp(6), 0, dp(6))
                 })
@@ -966,7 +966,7 @@ class FormaActivity : Activity() {
             val ses = Planner.sessionFor(st, d)
             val done = st.workouts.any { it.date == d.toString() }
             addView(row(text(d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH), 14f, if (d == LocalDate.now()) C.ACCENT else C.DIM, true).apply { minWidth = dp(48) },
-                text(ses?.first ?: "Rest", 15f, if (ses == null) C.DIM else C.TEXT), View(this@FormaActivity),
+                text(ses?.first ?: "Rest", 15f, if (ses == null) C.DIM else C.TEXT), android.widget.Space(this@FormaActivity),
                 text(if (done) "✓" else ses?.let { if (it.second == 2) "gym" else "home" } ?: "", 13f, if (done) C.ACCENT else C.DIM, true)).apply {
                 (getChildAt(2).layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
                 setPadding(0, dp(9), 0, dp(9))
