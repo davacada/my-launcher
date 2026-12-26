@@ -941,7 +941,9 @@ class FormaActivity : Activity() {
         fun renderChips() {
             chips.removeAllViews()
             MEALS.forEachIndexed { i, mname ->
-                chips.addView(chip(mname, i == meal) { meal = i; renderChips(); renderSel() }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = dp(4) })
+                chips.addView(chip(mname, i == meal) { meal = i; renderChips(); renderSel() }.apply {
+                    maxLines = 1; setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f); letterSpacing = 0.02f; setPadding(dp(2), dp(10), dp(2), dp(10))
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = dp(4) })
             }
         }
         renderSel = {
