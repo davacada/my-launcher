@@ -17,7 +17,7 @@ adb shell dumpsys window | grep -iE "mInputMethodWindow|isVisible|imeVisible|Inp
 adb shell input text "chick"; sleep 3; shot f5
 adb shell input keyevent KEYCODE_BACK; adb shell input keyevent KEYCODE_BACK; sleep 1
 tapdesc "FOOD"; sleep 2; tapdesc "BUILD A MEAL"; sleep 2
-tapdesc "Egg"; sleep 1; tapdesc "Egg"; sleep 1; tapdesc "Wholegrain bread"; sleep 1; tapdesc "Avocado"; sleep 1; adb shell input keyevent KEYCODE_BACK; sleep 1; shot f6
+tapdesc "Egg"; sleep 1; tapdesc "Egg"; sleep 1; tapdesc "Turkey ham slices"; sleep 1; tapdesc "Turkey ham slices"; sleep 1; shot f6
 tapdesc "✕"; sleep 2
 tapdesc "STATS"; sleep 2
 tapdesc "PLAN"; sleep 2; shot f7
