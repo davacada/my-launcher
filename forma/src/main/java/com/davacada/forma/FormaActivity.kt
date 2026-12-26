@@ -67,6 +67,7 @@ class FormaActivity : Activity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         setContentView(root)
+        keepClearOfSystemBars()
         if (intent?.action == Updater.ACTION_INSTALLED) updater.onResult(intent)
         // test hook: adb shell am start ... --ez demo true (fills in sample data once)
         if (intent?.getBooleanExtra("demo", false) == true && !st.profile.done) demo()
@@ -90,6 +91,27 @@ class FormaActivity : Activity() {
         }
         st.workouts.add(WorkoutLog(LocalDate.now().minusDays(2).toString(), "Full body A · gym", 48, 20, 340))
         st.save()
+    }
+
+    /**
+     * The status bar (clock, icons) and the navigation bar stay clear of any text or button, on every Android
+     * version (15+ draws apps under them unless the app keeps the space), and the screen moves up for the keyboard.
+     */
+    private fun keepClearOfSystemBars() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+        else @Suppress("DEPRECATION") {
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val bars = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                val ime = ins.getInsets(android.view.WindowInsets.Type.ime())
+                v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            } else @Suppress("DEPRECATION") {
+                v.setPadding(ins.systemWindowInsetLeft, ins.systemWindowInsetTop, ins.systemWindowInsetRight, ins.systemWindowInsetBottom)
+            }
+            ins
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
